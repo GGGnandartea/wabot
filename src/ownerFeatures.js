@@ -1,6 +1,7 @@
 import os from 'os';
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { execFile, execSync } from 'child_process';
 import { promisify } from 'util';
 import { formatWibDateTime } from './reminderStore.js';
@@ -118,6 +119,157 @@ export function buildServerUptimeReport({
     `   • RAM: ${usedMemMb} MB / ${totalMemMb} MB (${memPct}%)${diskInfo}\n\n` +
     `📦 *Data Bot:* ${groupsCount} Grup • ${notesCount} Catatan • ${remindersCount} Pengingat Aktif`
   );
+}
+
+let soundStickerProtoPatched = false;
+
+/**
+ * Runtime protobuf patch for Baileys so StickerMessage encodes field 26 (audioMessage)
+ * required by WhatsApp Native Sound Stickers (stiker bersuara dengan ikon speaker).
+ */
+export function patchSoundStickerProtobuf(proto) {
+  if (soundStickerProtoPatched || !proto?.Message?.StickerMessage?.encode) return;
+  soundStickerProtoPatched = true;
+
+  const origEncodeSticker = proto.Message.StickerMessage.encode;
+  proto.Message.StickerMessage.encode = function patchedEncodeSticker(message, writer) {
+    const w = origEncodeSticker.call(this, message, writer);
+    if (message && message.audioMessage && proto.Message.AudioMessage) {
+      // Field 26, wire type 2 (length-delimited): (26 << 3) | 2 = 210
+      proto.Message.AudioMessage.encode(
+        message.audioMessage,
+        w.uint32(210).fork()
+      ).ldelim();
+    }
+    return w;
+  };
+}
+
+/**
+ * Converts a video buffer into Native WhatsApp Sound Sticker assets:
+ * 1) Animated WebP (512x512, max 6s) with EXIF containing `sound-sha256`
+ * 2) Ogg Opus audio buffer (48kHz mono, max 6s) if the video contains audio
+ */
+export async function createSoundStickerAssetsFromVideo(
+  videoBuffer,
+  { packName = 'NANBOT Sticker', author = 'Bos Nandar (IT)' } = {}
+) {
+  if (!videoBuffer || !Buffer.isBuffer(videoBuffer) || videoBuffer.length === 0) {
+    throw new Error('Video tidak ditemukan atau gagal diunduh.');
+  }
+
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const tmpIn = path.join(os.tmpdir(), `wabot-snd-in-${stamp}.mp4`);
+  const tmpWebp = path.join(os.tmpdir(), `wabot-snd-out-${stamp}.webp`);
+  const tmpOgg = path.join(os.tmpdir(), `wabot-snd-out-${stamp}.ogg`);
+
+  try {
+    fs.writeFileSync(tmpIn, videoBuffer);
+
+    // 1. Extract Ogg Opus audio track (max 6s to match animated sticker duration)
+    let audioBuffer = null;
+    try {
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-y',
+          '-i',
+          tmpIn,
+          '-t',
+          '6',
+          '-vn',
+          '-c:a',
+          'libopus',
+          '-b:a',
+          '64k',
+          '-vbr',
+          'on',
+          '-compression_level',
+          '10',
+          '-ar',
+          '48000',
+          '-ac',
+          '1',
+          tmpOgg
+        ],
+        { timeout: 45000 }
+      );
+      if (fs.existsSync(tmpOgg)) {
+        const buf = fs.readFileSync(tmpOgg);
+        if (buf.length > 0) audioBuffer = buf;
+      }
+    } catch {
+      // Video might have no audio track; continue as silent animated sticker
+      audioBuffer = null;
+    }
+
+    // 2. Encode animated WebP (512x512, max 6s, <= 480 KB)
+    const runWebp = async (fps, quality, duration) => {
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-y',
+          '-i',
+          tmpIn,
+          '-t',
+          String(duration),
+          '-vf',
+          `fps=${fps},scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,setsar=1`,
+          '-vcodec',
+          'libwebp',
+          '-lossless',
+          '0',
+          '-compression_level',
+          '6',
+          '-q:v',
+          String(quality),
+          '-loop',
+          '0',
+          '-preset',
+          'default',
+          '-an',
+          '-vsync',
+          '0',
+          tmpWebp
+        ],
+        { timeout: 60000 }
+      );
+      return fs.existsSync(tmpWebp) ? fs.readFileSync(tmpWebp) : null;
+    };
+
+    let webpBuf = await runWebp(15, 50, 6);
+    if (webpBuf && webpBuf.length > 480 * 1024) {
+      webpBuf = await runWebp(10, 30, 5);
+    }
+    if (!webpBuf || webpBuf.length === 0) {
+      throw new Error('Gagal membuat stiker animasi WebP dari video.');
+    }
+
+    const extraExif = {};
+    if (audioBuffer) {
+      extraExif['sound-sha256'] = crypto
+        .createHash('sha256')
+        .update(audioBuffer)
+        .digest('base64');
+    }
+
+    const finalWebp = addStickerExif(webpBuf, packName, author, extraExif);
+    return {
+      webpBuffer: finalWebp,
+      audioBuffer
+    };
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      throw new Error('ffmpeg belum terpasang di server.');
+    }
+    throw new Error(err.message || 'Gagal membuat stiker suara dari video.');
+  } finally {
+    for (const f of [tmpIn, tmpWebp, tmpOgg]) {
+      try {
+        if (fs.existsSync(f)) fs.unlinkSync(f);
+      } catch {}
+    }
+  }
 }
 
 /**

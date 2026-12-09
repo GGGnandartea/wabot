@@ -5,6 +5,9 @@ import {
   fetchLatestBaileysVersion,
   jidNormalizedUser,
   downloadMediaMessage,
+  prepareWAMessageMedia,
+  generateWAMessageFromContent,
+  proto,
   Browsers
 } from '@whiskeysockets/baileys';
 import QRCode from 'qrcode';
@@ -43,11 +46,15 @@ import {
   buildOwnerDefenseReply,
   buildServerUptimeReport,
   createAnimatedStickerFromVideo,
+  createSoundStickerAssetsFromVideo,
   createVideoNoteFromVideo,
   detectOwnerInsult,
   extractVoiceStickerFromVideo,
-  parseOwnerOnlyCommand
+  parseOwnerOnlyCommand,
+  patchSoundStickerProtobuf
 } from './ownerFeatures.js';
+
+patchSoundStickerProtobuf(proto);
 import {
   addReminder,
   deleteReminderByQuery,
@@ -975,20 +982,56 @@ export async function startWhatsAppBot() {
                   vidBuf = await downloadRawMediaBuffer(fakeQuotedMsg);
                 }
 
-                const animStickerBuf = await createAnimatedStickerFromVideo(vidBuf, {
+                const { webpBuffer, audioBuffer } = await createSoundStickerAssetsFromVideo(vidBuf, {
                   packName: `${config.botName || 'NANBOT'} Sticker`,
                   author: 'Bos Nandar (IT)'
                 });
-                await sock.sendMessage(
-                  remoteJid,
-                  { sticker: animStickerBuf },
-                  { quoted: msg }
-                );
-                addActivityLog(
-                  'reply',
-                  `🎞️ Stiker Video Animasi (WebP) dibuat untuk Bos Nandar`,
-                  groupName
-                );
+
+                if (audioBuffer) {
+                  const [stickerMedia, audioMedia] = await Promise.all([
+                    prepareWAMessageMedia(
+                      { sticker: webpBuffer },
+                      { upload: sock.waUploadToServer }
+                    ),
+                    prepareWAMessageMedia(
+                      {
+                        audio: audioBuffer,
+                        mimetype: 'audio/ogg; codecs=opus',
+                        ptt: false
+                      },
+                      { upload: sock.waUploadToServer }
+                    )
+                  ]);
+
+                  stickerMedia.stickerMessage.isAnimated = true;
+                  const waMsg = generateWAMessageFromContent(
+                    remoteJid,
+                    { stickerMessage: stickerMedia.stickerMessage },
+                    { quoted: msg, userJid: sock.user?.id }
+                  );
+                  waMsg.message.stickerMessage.audioMessage =
+                    proto.Message.AudioMessage.fromObject(audioMedia.audioMessage);
+
+                  await sock.relayMessage(remoteJid, waMsg.message, {
+                    messageId: waMsg.key.id
+                  });
+                  addActivityLog(
+                    'reply',
+                    `🔊🎞️ Stiker Suara (WebP + Opus) dibuat untuk Bos Nandar`,
+                    groupName
+                  );
+                } else {
+                  await sock.sendMessage(
+                    remoteJid,
+                    { sticker: webpBuffer },
+                    { quoted: msg }
+                  );
+                  addActivityLog(
+                    'reply',
+                    `🎞️ Stiker Video Animasi (WebP) dibuat untuk Bos Nandar`,
+                    groupName
+                  );
+                }
                 emitStatusUpdate();
                 continue;
               } catch (vidErr) {
