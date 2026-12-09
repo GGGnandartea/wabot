@@ -948,12 +948,12 @@ export async function startWhatsAppBot() {
               continue;
             }
 
-            if (ownerCmd.type === 'sound_sticker') {
+            if (ownerCmd.type === 'video_sticker') {
               if (!hasVideoMedia) {
                 await sock.sendMessage(
                   remoteJid,
                   {
-                    text: '🎬 Bos Nandar, kirim atau reply sebuah *video* dengan caption `.sticker` atau `.stikersuara` untuk menjadikannya stiker video bersuara!'
+                    text: '🎞️ Bos Nandar, kirim atau reply sebuah *video* dengan caption `.sticker` untuk menjadikannya stiker bergerak (Animated WebP)!'
                   },
                   { quoted: msg }
                 );
@@ -975,19 +975,18 @@ export async function startWhatsAppBot() {
                   vidBuf = await downloadRawMediaBuffer(fakeQuotedMsg);
                 }
 
-                const squareVideoBuf = await createVideoNoteFromVideo(vidBuf);
+                const animStickerBuf = await createAnimatedStickerFromVideo(vidBuf, {
+                  packName: `${config.botName || 'NANBOT'} Sticker`,
+                  author: 'Bos Nandar (IT)'
+                });
                 await sock.sendMessage(
                   remoteJid,
-                  {
-                    video: squareVideoBuf,
-                    mimetype: 'video/mp4',
-                    gifPlayback: true
-                  },
+                  { sticker: animStickerBuf },
                   { quoted: msg }
                 );
                 addActivityLog(
                   'reply',
-                  `🎬 Stiker Video Bersuara (1:1 Auto-Play + 🔊) dibuat untuk Bos Nandar`,
+                  `🎞️ Stiker Video Animasi (WebP) dibuat untuk Bos Nandar`,
                   groupName
                 );
                 emitStatusUpdate();
@@ -995,7 +994,7 @@ export async function startWhatsAppBot() {
               } catch (vidErr) {
                 await sock.sendMessage(
                   remoteJid,
-                  { text: `⚠️ Maaf Bos Nandar, gagal membuat stiker suara dari video: ${vidErr.message}` },
+                  { text: `⚠️ Maaf Bos Nandar, gagal membuat stiker animasi dari video: ${vidErr.message}` },
                   { quoted: msg }
                 );
                 continue;

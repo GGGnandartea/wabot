@@ -385,12 +385,7 @@ export function parseOwnerOnlyCommand(rawText = '', cleanedQuestion = '', { hasI
     return { type: 'inspect_quoted' };
   }
 
-  // 3. Stiker Video Bersuara (kotak 1:1 auto-play loop + ikon speaker) -> `.stikersuara` / `.stickersuara` / `.stikervideo`
-  const isSoundStickerCmd =
-    /^[.!/]?(?:stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(raw) ||
-    /^[.!/]?(?:stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(q);
-
-  // 3b. Video Note Bulat Bersuara (PTV) -> `.ptv`
+  // 3. Video Note Bulat Bersuara (PTV) -> `.ptv`
   const isPtvCmd = /^[.!/]?ptv\b/i.test(raw) || /^[.!/]?ptv\b/i.test(q);
 
   // 4. Audio Voice Note -> `.vn` / `.suara` / `.audio` / `.sound`
@@ -398,15 +393,12 @@ export function parseOwnerOnlyCommand(rawText = '', cleanedQuestion = '', { hasI
     /^[.!/]?(?:suara|vn|voicenote|audio|sound)\b/i.test(raw) ||
     /^[.!/]?(?:suara|vn|voicenote|audio|sound)\b/i.test(q);
 
-  // 5. `.sticker` / `.stiker`
+  // 5. `.sticker` / `.stiker` / `.stikersuara` / `.stikervideo`
   const isDotStickerCmd =
-    /^[.!/](?:stik?ker|sticker)\b/i.test(raw) ||
-    /^(?:[.!/])?(?:stik?ker|sticker)\b/i.test(q) ||
+    /^[.!/](?:stik?ker(?:\s*suara|\s*vid(?:eo|io))?|sticker(?:\s*suara|\s*vid(?:eo|io))?)\b/i.test(raw) ||
+    /^(?:[.!/])?(?:stik?ker(?:\s*suara|\s*vid(?:eo|io))?|sticker(?:\s*suara|\s*vid(?:eo|io))?)\b/i.test(q) ||
     /\b(?:buat(?:kan)?|bikin(?:in)?|jadi(?:in|kan)?)\s+(?:stik?ker|sticker)\b/i.test(q);
 
-  if (isSoundStickerCmd) {
-    return { type: 'sound_sticker' };
-  }
   if (isPtvCmd) {
     return { type: 'video_note' };
   }
@@ -414,7 +406,7 @@ export function parseOwnerOnlyCommand(rawText = '', cleanedQuestion = '', { hasI
     return { type: 'voice_sticker' };
   }
   if (hasVideo && isDotStickerCmd) {
-    return { type: 'sound_sticker' };
+    return { type: 'video_sticker' };
   }
 
   // 4. Photo / Text -> Stiker (`.sticker` / `.stiker`)
