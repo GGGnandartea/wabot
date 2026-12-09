@@ -133,6 +133,12 @@
                 • Lihat daftar & hapus: <code>@bot list catatan</code> | <code>@bot hapus catatan #1</code>
               </li>
               <li>
+                <strong>⏰ Pengingat / Jadwal Pesan Otomatis:</strong><br>
+                • <code>ai ingetin besok jam 10 pergi beli makan</code><br>
+                • <code>ai ingetin 15 menit lagi angkat jemuran</code> | <code>ai ingetin setiap hari jam 07.00 sarapan</code><br>
+                • Lihat & hapus: <code>ai list pengingat</code> | <code>ai hapus pengingat #1</code>
+              </li>
+              <li>
                 <strong>🌤️ Cuaca Real-Time, Kurs, Berita & Cari Chat Grup:</strong><br>
                 • <code>@bot cuaca di Jakarta hari ini gimana?</code> | <code>@bot berita terbaru hari ini</code>
               </li>
@@ -184,6 +190,51 @@
 
         <div id="saved-notes-list" class="messages-viewer">
           <p class="empty-text">Belum ada catatan penting yang di-save.</p>
+        </div>
+      </section>
+
+      <!-- Panel Jadwal Pengingat Otomatis (Scheduled Messages) -->
+      <section class="card" aria-labelledby="reminders-heading">
+        <div class="card-header">
+          <h2 id="reminders-heading">⏰ Jadwal Pengingat & Pesan Otomatis</h2>
+          <button type="button" class="btn btn-sm btn-secondary" id="btn-toggle-add-reminder">➕ Tambah Jadwal</button>
+        </div>
+        <p class="card-desc">
+          Bot akan otomatis mengirim pesan pengingat ke grup tepat pada jam yang ditentukan (WIB). Bisa dibuat langsung lewat chat WA (contoh: <code>ai ingetin besok jam 10 pergi beli makan</code>) atau lewat form di bawah.
+        </p>
+
+        <form id="add-reminder-form" class="stack-form note-form-box hidden">
+          <div class="grid-2">
+            <div class="field">
+              <label for="reminder-group-select">Kirim ke Grup</label>
+              <select id="reminder-group-select" required>
+                <option value="">-- Pilih Grup Tujuan --</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="reminder-repeat">Pengulangan</label>
+              <select id="reminder-repeat">
+                <option value="none">Sekali Saja</option>
+                <option value="daily">🔁 Setiap Hari</option>
+                <option value="weekly">🔁 Setiap Minggu</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="reminder-datetime">Tanggal & Jam Kirim (WIB)</label>
+            <input type="datetime-local" id="reminder-datetime" required>
+          </div>
+          <div class="field">
+            <label for="reminder-message">Pesan Pengingat</label>
+            <input type="text" id="reminder-message" placeholder="Contoh: Pergi beli makan siang" required>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-sm">⏰ Simpan Jadwal Pengingat</button>
+          </div>
+        </form>
+
+        <div id="reminders-list" class="messages-viewer">
+          <p class="empty-text">Belum ada jadwal pengingat aktif.</p>
         </div>
       </section>
 

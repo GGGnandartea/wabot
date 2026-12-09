@@ -38,6 +38,15 @@ import {
   createWhatsAppSticker,
   parseStickerCommand
 } from './stickerService.js';
+import {
+  addReminder,
+  deleteReminderByQuery,
+  formatRemindersListText,
+  getAllReminders,
+  getDueReminders,
+  markReminderTriggered,
+  parseReminderCommand
+} from './reminderStore.js';
 import { generateGroupAIReply } from './aiService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -58,6 +67,82 @@ let botInfo = {
 };
 let reconnectTimer = null;
 let isStarting = false;
+let reminderSchedulerTimer = null;
+let isCheckingReminders = false;
+
+async function processDueReminders() {
+  if (isCheckingReminders || !sock || connectionStatus !== 'connected') return;
+  const dueList = getDueReminders(Date.now());
+  if (dueList.length === 0) return;
+
+  isCheckingReminders = true;
+  try {
+    const config = getConfig();
+    for (const r of dueList) {
+      if (!r.chatId) {
+        markReminderTriggered(r.id);
+        continue;
+      }
+
+      const repeatLabel =
+        r.repeat === 'daily'
+          ? '\n🔁 _Pengingat Harian (besok akan diingatkan lagi di jam yang sama)_'
+          : r.repeat === 'weekly'
+          ? '\n🔁 _Pengingat Mingguan_'
+          : '';
+
+      const reminderText =
+        `⏰ *PENGINGAT OTOMATIS — ${config.botName || 'NANBOT'}*\n\n` +
+        `Halo *${r.createdBy || 'Teman'}*! Waktunya untuk:\n` +
+        `📌 *${r.message}*\n\n` +
+        `🕒 Jadwal: ${r.formattedSchedule}${repeatLabel}`;
+
+      try {
+        const msgPayload = { text: reminderText };
+        if (r.chatId.endsWith('@g.us') && r.creatorJid) {
+          msgPayload.mentions = [r.creatorJid];
+        }
+
+        const sent = await sock.sendMessage(r.chatId, msgPayload);
+        markReminderTriggered(r.id);
+
+        if (r.chatId.endsWith('@g.us')) {
+          addGroupMessage({
+            id: sent?.key?.id,
+            groupId: r.chatId,
+            groupName: r.chatName || r.chatId,
+            senderJid: botInfo.jid || 'bot',
+            senderName: `${config.botName || 'Bot AI'}`,
+            text: reminderText,
+            quotedText: '',
+            quotedSender: '',
+            timestamp: Date.now(),
+            isBot: true
+          });
+        }
+
+        addActivityLog(
+          'save',
+          `⏰ Pengingat #${r.id} Terkirim (${r.chatName || r.chatId})`,
+          `${r.message} — untuk ${r.createdBy}`
+        );
+        emitStatusUpdate();
+      } catch (sendErr) {
+        console.error(`[ReminderScheduler] Gagal mengirim pengingat #${r.id}:`, sendErr.message);
+        addActivityLog('error', `Gagal Kirim Pengingat #${r.id}`, sendErr.message);
+      }
+    }
+  } finally {
+    isCheckingReminders = false;
+  }
+}
+
+function ensureReminderSchedulerRunning() {
+  if (reminderSchedulerTimer) return;
+  reminderSchedulerTimer = setInterval(() => {
+    processDueReminders().catch(() => {});
+  }, 15000);
+}
 
 // Caches for readable names
 const groupNamesCache = new Map();
@@ -89,6 +174,7 @@ export function getBotState() {
     botInfo,
     totalMessages: getTotalMessagesCount(),
     savedNotesCount: getAllSavedNotes().length,
+    remindersCount: getAllReminders(false).length,
     groupsCount: getGroupsSummary().length,
     logs: activityLogs.slice(0, 50)
   };
@@ -432,6 +518,7 @@ export async function startWhatsAppBot() {
     }
 
     connectionStatus = 'connecting';
+    ensureReminderSchedulerRunning();
     emitStatusUpdate();
 
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
@@ -499,6 +586,8 @@ export async function startWhatsAppBot() {
           `Nomor Bot: +${botInfo.phoneNumber} (${botInfo.name})`
         );
         emitStatusUpdate();
+        ensureReminderSchedulerRunning();
+        setTimeout(() => processDueReminders().catch(() => {}), 3000);
 
         try {
           const groups = await sock.groupFetchAllParticipating();
@@ -740,6 +829,88 @@ export async function startWhatsAppBot() {
               );
               continue;
             }
+          }
+
+          // ==========================================================
+          // B0. CHECK SCHEDULED REMINDER COMMANDS ("ingetin besok jam 10 ...", "list pengingat", "hapus pengingat")
+          // ==========================================================
+          const reminderCmd = parseReminderCommand(question, quotedText);
+          if (reminderCmd.action === 'list') {
+            const listReply = `Halo ${senderName}! Saya ${config.botName || 'Nanbot'} siap membantu.\n\n${formatRemindersListText(
+              remoteJid
+            )}`;
+            await sock.sendMessage(remoteJid, { text: listReply }, { quoted: msg });
+            addActivityLog('reply', `Menampilkan Daftar Pengingat (${groupName})`, `Diminta oleh ${senderName}`);
+            emitStatusUpdate();
+            continue;
+          } else if (reminderCmd.action === 'delete') {
+            const deletedRem = deleteReminderByQuery(remoteJid, reminderCmd.targetQuery, quotedText);
+            const delReply = deletedRem
+              ? `Siap ${senderName}! Pengingat *#${deletedRem.id} — ${deletedRem.message}* (${deletedRem.formattedSchedule}) sudah dibatalkan/dihapus. ✅`
+              : `Maaf ${senderName}, saya tidak menemukan pengingat aktif yang cocok dengan perintah tersebut.\n\n${formatRemindersListText(
+                  remoteJid
+                )}`;
+            await sock.sendMessage(remoteJid, { text: delReply }, { quoted: msg });
+            if (deletedRem) {
+              addActivityLog(
+                'save',
+                `🗑️ Pengingat #${deletedRem.id} Dihapus (${groupName})`,
+                deletedRem.message
+              );
+              emitStatusUpdate();
+            }
+            continue;
+          } else if (reminderCmd.action === 'create') {
+            const createdRem = addReminder({
+              chatId: remoteJid,
+              chatName: isGroup ? groupName : senderName,
+              message: reminderCmd.message,
+              scheduledAt: reminderCmd.scheduledAt,
+              repeat: reminderCmd.repeat,
+              createdBy: senderName,
+              creatorJid: senderJid
+            });
+
+            const repeatInfo =
+              createdRem.repeat === 'daily'
+                ? '\n🔁 Pengulangan: *Setiap Hari*'
+                : createdRem.repeat === 'weekly'
+                ? '\n🔁 Pengulangan: *Setiap Minggu*'
+                : '';
+
+            const confirmReply =
+              `Halo ${senderName}! Saya ${config.botName || 'Nanbot'} siap membantu.\n\n` +
+              `⏰ *Pengingat sudah dijadwalkan! (#${createdRem.id})*\n` +
+              `📌 Pesan: *${createdRem.message}*\n` +
+              `🕒 Waktu: *${createdRem.formattedSchedule}*${repeatInfo}\n\n` +
+              `Nanti tepat waktunya akan langsung saya ingatkan di sini ya! ✅`;
+
+            const sentRemConfirm = await sock.sendMessage(
+              remoteJid,
+              { text: confirmReply },
+              { quoted: msg }
+            );
+            if (isGroup) {
+              addGroupMessage({
+                id: sentRemConfirm?.key?.id,
+                groupId: remoteJid,
+                groupName,
+                senderJid: botInfo.jid || 'bot',
+                senderName: `${config.botName || 'Bot AI'}`,
+                text: confirmReply,
+                quotedText: question,
+                quotedSender: senderName,
+                timestamp: Date.now(),
+                isBot: true
+              });
+            }
+            addActivityLog(
+              'save',
+              `⏰ Pengingat #${createdRem.id} Dijadwalkan (${groupName})`,
+              `${createdRem.message} — ${createdRem.formattedSchedule}`
+            );
+            emitStatusUpdate();
+            continue;
           }
 
           // ==========================================================

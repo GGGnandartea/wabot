@@ -18,6 +18,13 @@ import {
   SAVED_DOCS_DIR
 } from './src/notesStore.js';
 import {
+  getAllReminders,
+  addReminder,
+  deleteReminderById,
+  formatRemindersListText,
+  parseReminderCommand
+} from './src/reminderStore.js';
+import {
   testGoogleDriveConnection,
   GOOGLE_APPS_SCRIPT_TEMPLATE
 } from './src/driveService.js';
@@ -90,7 +97,8 @@ app.get('/api/state', (req, res) => {
     presets: BACKUP_AI_PRESETS,
     driveScriptTemplate: GOOGLE_APPS_SCRIPT_TEMPLATE,
     groups: getGroupsSummary(),
-    notes: getAllSavedNotes()
+    notes: getAllSavedNotes(),
+    reminders: getAllReminders(false)
   });
 });
 
@@ -263,6 +271,55 @@ app.delete('/api/notes/:id', async (req, res) => {
     emitStatusUpdate();
   }
   res.json({ ok: Boolean(removed), notes: getAllSavedNotes() });
+});
+
+// Scheduled Reminders API
+app.get('/api/reminders', (req, res) => {
+  res.json({ ok: true, reminders: getAllReminders(false) });
+});
+
+app.post('/api/reminders', (req, res) => {
+  try {
+    const { chatId, chatName, message, scheduledAt, repeat, createdBy } = req.body || {};
+    if (!chatId || !String(chatId).trim()) {
+      return res.status(400).json({ ok: false, error: 'Pilih grup tujuan pengingat terlebih dahulu.' });
+    }
+    if (!message || !String(message).trim()) {
+      return res.status(400).json({ ok: false, error: 'Pesan pengingat tidak boleh kosong.' });
+    }
+    const ts = typeof scheduledAt === 'number' ? scheduledAt : Date.parse(scheduledAt);
+    if (!ts || Number.isNaN(ts)) {
+      return res.status(400).json({ ok: false, error: 'Tanggal & jam pengingat tidak valid.' });
+    }
+    const groups = getGroupsSummary();
+    const foundGroup = groups.find((g) => g.groupId === chatId);
+    const reminder = addReminder({
+      chatId: String(chatId).trim(),
+      chatName: chatName || foundGroup?.groupName || String(chatId).trim(),
+      message: String(message).trim(),
+      scheduledAt: ts,
+      repeat: repeat || 'none',
+      createdBy: createdBy || 'Admin (Dashboard)'
+    });
+    addActivityLog(
+      'save',
+      `⏰ Pengingat #${reminder.id} Dijadwalkan`,
+      `${reminder.message} — ${reminder.formattedSchedule}`
+    );
+    emitStatusUpdate();
+    res.json({ ok: true, reminder, reminders: getAllReminders(false) });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.delete('/api/reminders/:id', (req, res) => {
+  const removed = deleteReminderById(req.params.id);
+  if (removed) {
+    addActivityLog('info', `🗑️ Pengingat #${removed.id} Dihapus`, removed.message);
+    emitStatusUpdate();
+  }
+  res.json({ ok: Boolean(removed), reminders: getAllReminders(false) });
 });
 
 app.post('/api/pairing-code', async (req, res) => {

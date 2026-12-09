@@ -99,6 +99,8 @@ const guideMentionCode = document.getElementById('guide-mention-code');
 const activityList = document.getElementById('activity-list');
 const savedNotesList = document.getElementById('saved-notes-list');
 const noteGroupSelect = document.getElementById('note-group-select');
+const remindersList = document.getElementById('reminders-list');
+const reminderGroupSelect = document.getElementById('reminder-group-select');
 const simGroupSelect = document.getElementById('sim-group-select');
 const explorerGroupSelect = document.getElementById('explorer-group-select');
 const explorerSearch = document.getElementById('explorer-search');
@@ -355,6 +357,16 @@ function renderGroupSelects(groups) {
     noteGroupSelect.innerHTML =
       `<option value="global">🌐 Semua Grup (Global)</option>` + optionsHtml;
   }
+  if (reminderGroupSelect) {
+    const prevRem = reminderGroupSelect.value;
+    reminderGroupSelect.innerHTML =
+      `<option value="">-- Pilih Grup Tujuan --</option>` + optionsHtml;
+    if (prevRem && currentGroups.some((g) => g.groupId === prevRem)) {
+      reminderGroupSelect.value = prevRem;
+    } else if (currentGroups.length > 0) {
+      reminderGroupSelect.value = currentGroups[0].groupId;
+    }
+  }
 
   if (prevSim && currentGroups.some((g) => g.groupId === prevSim)) {
     simGroupSelect.value = prevSim;
@@ -425,6 +437,7 @@ async function fetchInitialState() {
     populateConfigForm(data.config);
     renderGroupSelects(data.groups);
     renderSavedNotes(data.notes);
+    renderReminders(data.reminders || []);
   } catch (err) {
     console.error('Gagal mengambil state awal:', err);
   }
@@ -447,11 +460,17 @@ function connectSSE() {
       logsCache.unshift(item);
       if (logsCache.length > 50) logsCache.pop();
       renderLogs();
-      if (item.type === 'save' || item.title?.includes('Catatan Permanen')) {
+      if (item.type === 'save' || item.title?.includes('Catatan Permanen') || item.title?.includes('Pengingat')) {
         fetch('/api/notes')
           .then((r) => r.json())
           .then((d) => {
             if (d.notes) renderSavedNotes(d.notes);
+          })
+          .catch(() => {});
+        fetch('/api/reminders')
+          .then((r) => r.json())
+          .then((d) => {
+            if (d.reminders) renderReminders(d.reminders);
           })
           .catch(() => {});
       }
@@ -654,6 +673,86 @@ document.getElementById('add-note-form').addEventListener('submit', async (e) =>
     renderSavedNotes(data.notes);
   }
 });
+
+// Scheduled Reminders UI
+function renderReminders(reminders) {
+  if (!remindersList) return;
+  const list = Array.isArray(reminders) ? reminders : [];
+  if (list.length === 0) {
+    remindersList.innerHTML =
+      '<p class="empty-text">Belum ada jadwal pengingat aktif. Coba ketik di WA: <code>ai ingetin besok jam 10 pergi beli makan</code></p>';
+    return;
+  }
+  remindersList.innerHTML = list
+    .map((r) => {
+      const repeatBadge =
+        r.repeat === 'daily'
+          ? '<span class="note-badge">🔁 Harian</span>'
+          : r.repeat === 'weekly'
+          ? '<span class="note-badge">🔁 Mingguan</span>'
+          : '<span class="note-badge">Sekali</span>';
+      return `
+        <div class="msg-bubble bot">
+          <div class="msg-meta">
+            <span>
+              <strong class="msg-sender">#${escapeHtml(r.id)} — ⏰ ${escapeHtml(r.message)}</strong>
+              ${repeatBadge}
+            </span>
+            <button type="button" class="btn btn-sm btn-danger btn-delete-reminder" data-id="${escapeHtml(r.id)}" title="Batalkan pengingat ini">🗑️ Hapus</button>
+          </div>
+          <div class="msg-quote">
+            Grup: <strong>${escapeHtml(r.chatName || r.chatId)}</strong> • Jadwal: <strong>${escapeHtml(r.formattedSchedule)}</strong> • Oleh: ${escapeHtml(r.createdBy)}
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  remindersList.querySelectorAll('.btn-delete-reminder').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const id = btn.getAttribute('data-id');
+      if (!confirm(`Batalkan pengingat #${id}?`)) return;
+      const res = await fetch(`/api/reminders/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (data.reminders) renderReminders(data.reminders);
+    });
+  });
+}
+
+const btnToggleAddReminder = document.getElementById('btn-toggle-add-reminder');
+if (btnToggleAddReminder) {
+  btnToggleAddReminder.addEventListener('click', () => {
+    document.getElementById('add-reminder-form').classList.toggle('hidden');
+  });
+}
+
+const addReminderForm = document.getElementById('add-reminder-form');
+if (addReminderForm) {
+  addReminderForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const chatId = reminderGroupSelect.value;
+    const repeat = document.getElementById('reminder-repeat').value;
+    const dtVal = document.getElementById('reminder-datetime').value;
+    const message = document.getElementById('reminder-message').value.trim();
+    if (!chatId || !dtVal || !message) return;
+
+    // Interpret datetime-local as WIB (+07:00)
+    const scheduledAt = Date.parse(`${dtVal}:00+07:00`);
+    const res = await fetch('/api/reminders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chatId, repeat, scheduledAt, message })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      document.getElementById('reminder-message').value = '';
+      addReminderForm.classList.add('hidden');
+      renderReminders(data.reminders);
+    } else {
+      alert(data.error || 'Gagal menyimpan jadwal pengingat.');
+    }
+  });
+}
 
 document.getElementById('pairing-form').addEventListener('submit', async (e) => {
   e.preventDefault();

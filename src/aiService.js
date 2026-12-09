@@ -2,6 +2,7 @@ import { GoogleGenAI } from '@google/genai';
 import { getConfig, normalizeGeminiModel, GEMINI_FALLBACK_ORDER } from './config.js';
 import { getRelevantGroupContext, formatTimestamp } from './chatStore.js';
 import { getSavedNotesForGroup } from './notesStore.js';
+import { getRemindersForChat } from './reminderStore.js';
 import { gatherExternalKnowledge } from './externalInfoService.js';
 
 function formatMessageLine(m) {
@@ -230,7 +231,7 @@ export async function generateGroupAIReply({
     console.error('[AIService] Gagal mengambil data eksternal:', err.message);
   }
 
-  // 2. Load Permanent Saved Notes for this group
+  // 2. Load Permanent Saved Notes & Scheduled Reminders for this group
   const savedNotes = getSavedNotesForGroup(groupId);
   let savedNotesSection = '';
   if (savedNotes.length > 0) {
@@ -240,6 +241,20 @@ export async function generateGroupAIReply({
     savedNotesSection += '\n';
   } else {
     savedNotesSection += `\n=== 📌 CATATAN, JADWAL & FILE PENTING TERSIMPAN PERMANEN ===\n(Belum ada catatan/jadwal/file permanen yang disimpan di grup ini)\n`;
+  }
+
+  const activeReminders = getRemindersForChat(groupId, false);
+  if (activeReminders.length > 0) {
+    savedNotesSection += `\n=== ⏰ JADWAL PENGINGAT OTOMATIS AKTIF (${activeReminders.length} item) ===\n`;
+    savedNotesSection += activeReminders
+      .map(
+        (r) =>
+          `[#${r.id}] ${r.message} — Jadwal: ${r.formattedSchedule}${
+            r.repeat === 'daily' ? ' (Setiap Hari)' : r.repeat === 'weekly' ? ' (Mingguan)' : ''
+          } (Oleh ${r.createdBy})`
+      )
+      .join('\n');
+    savedNotesSection += '\n';
   }
 
   // 3. Load Temporary Group Chat History (search matches + recent context)
