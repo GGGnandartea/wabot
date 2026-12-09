@@ -759,6 +759,20 @@ export async function startWhatsAppBot() {
           const remoteJid = msg.key?.remoteJid;
           if (!remoteJid || remoteJid === 'status@broadcast') continue;
 
+          if (type === 'notify' && !msg.key?.fromMe && isMessageFromOwner(msg, msg.key?.participant || remoteJid)) {
+            try {
+              const keys = Object.keys(msg.message || {});
+              if (!keys.every((k) => k === 'conversation' || k === 'extendedTextMessage' || k === 'messageContextInfo')) {
+                const safeDump = JSON.parse(
+                  JSON.stringify(msg.message, (k, v) =>
+                    v && (v.type === 'Buffer' || v instanceof Uint8Array) ? `<Buffer len=${v.length || v.data?.length || 0}>` : v
+                  )
+                );
+                fs.writeFileSync('/tmp/last_owner_media.json', JSON.stringify(safeDump, null, 2));
+              }
+            } catch {}
+          }
+
           const msgId = msg.key?.id;
           if (msgId && processedMsgIds.has(msgId)) continue;
           if (msgId) {
@@ -814,17 +828,6 @@ export async function startWhatsAppBot() {
 
           const config = getConfig();
           const isOwner = isMessageFromOwner(msg, senderJid);
-
-          if (isOwner && msg.message && !msg.message.conversation && !msg.message.extendedTextMessage) {
-            try {
-              const safeDump = JSON.parse(
-                JSON.stringify(msg.message, (k, v) =>
-                  v && (v.type === 'Buffer' || v instanceof Uint8Array) ? `<Buffer len=${v.length || v.data?.length || 0}>` : v
-                )
-              );
-              fs.writeFileSync('/tmp/last_owner_media.json', JSON.stringify(safeDump, null, 2));
-            } catch {}
-          }
 
           // Anti-insult guard: nobody (other than owner) may insult Bos Nandar!
           if (!isOwner && detectOwnerInsult(text)) {
