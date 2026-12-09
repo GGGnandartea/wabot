@@ -166,7 +166,7 @@ export async function createSoundStickerAssetsFromVideo(
   try {
     fs.writeFileSync(tmpIn, videoBuffer);
 
-    // 1. Extract Ogg Opus audio track (max 6s to match animated sticker duration)
+    // 1. Extract Ogg Opus audio track (max 10s to match WhatsApp animated sound sticker limit)
     let audioBuffer = null;
     try {
       await execFileAsync(
@@ -176,12 +176,12 @@ export async function createSoundStickerAssetsFromVideo(
           '-i',
           tmpIn,
           '-t',
-          '6',
+          '10',
           '-vn',
           '-c:a',
           'libopus',
           '-b:a',
-          '64k',
+          '48k',
           '-vbr',
           'on',
           '-compression_level',
@@ -203,8 +203,8 @@ export async function createSoundStickerAssetsFromVideo(
       audioBuffer = null;
     }
 
-    // 2. Encode animated WebP (512x512, max 6s, <= 480 KB)
-    const runWebp = async (fps, quality, duration) => {
+    // 2. Encode animated WebP (max 10s, adaptive quality/fps/scale to keep <= 900 KB without cutting duration)
+    const runWebp = async (fps, quality, scaleSize, duration = 10) => {
       await execFileAsync(
         'ffmpeg',
         [
@@ -214,7 +214,7 @@ export async function createSoundStickerAssetsFromVideo(
           '-t',
           String(duration),
           '-vf',
-          `fps=${fps},scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,setsar=1`,
+          `fps=${fps},scale=${scaleSize}:${scaleSize}:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,setsar=1`,
           '-vcodec',
           'libwebp',
           '-lossless',
@@ -232,14 +232,17 @@ export async function createSoundStickerAssetsFromVideo(
           '0',
           tmpWebp
         ],
-        { timeout: 60000 }
+        { timeout: 75000 }
       );
       return fs.existsSync(tmpWebp) ? fs.readFileSync(tmpWebp) : null;
     };
 
-    let webpBuf = await runWebp(15, 50, 6);
-    if (webpBuf && webpBuf.length > 480 * 1024) {
-      webpBuf = await runWebp(10, 30, 5);
+    let webpBuf = await runWebp(12, 45, 512, 10);
+    if (webpBuf && webpBuf.length > 900 * 1024) {
+      webpBuf = await runWebp(10, 30, 384, 10);
+    }
+    if (webpBuf && webpBuf.length > 900 * 1024) {
+      webpBuf = await runWebp(8, 22, 320, 10);
     }
     if (!webpBuf || webpBuf.length === 0) {
       throw new Error('Gagal membuat stiker animasi WebP dari video.');
