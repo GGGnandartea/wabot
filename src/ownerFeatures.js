@@ -380,10 +380,13 @@ export function parseOwnerOnlyCommand(rawText = '', cleanedQuestion = '', { hasI
     return { type: 'owner_menu' };
   }
 
-  // 3. Video Note Bulat Bersuara (PTV) -> `.ptv` / `.stikersuara` / `.stickersuara`
-  const isVideoNoteCmd =
-    /^[.!/]?(?:ptv|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(raw) ||
-    /^[.!/]?(?:ptv|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(q);
+  // 3. Stiker Video Bersuara (kotak 1:1 auto-play loop + ikon speaker) -> `.stikersuara` / `.stickersuara` / `.stikervideo`
+  const isSoundStickerCmd =
+    /^[.!/]?(?:stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(raw) ||
+    /^[.!/]?(?:stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(q);
+
+  // 3b. Video Note Bulat Bersuara (PTV) -> `.ptv`
+  const isPtvCmd = /^[.!/]?ptv\b/i.test(raw) || /^[.!/]?ptv\b/i.test(q);
 
   // 4. Audio Voice Note -> `.vn` / `.suara` / `.audio` / `.sound`
   const isVoiceNoteCmd =
@@ -396,14 +399,17 @@ export function parseOwnerOnlyCommand(rawText = '', cleanedQuestion = '', { hasI
     /^(?:[.!/])?(?:stik?ker|sticker)\b/i.test(q) ||
     /\b(?:buat(?:kan)?|bikin(?:in)?|jadi(?:in|kan)?)\s+(?:stik?ker|sticker)\b/i.test(q);
 
-  if (isVideoNoteCmd) {
+  if (isSoundStickerCmd) {
+    return { type: 'sound_sticker' };
+  }
+  if (isPtvCmd) {
     return { type: 'video_note' };
   }
   if (isVoiceNoteCmd) {
     return { type: 'voice_sticker' };
   }
   if (hasVideo && isDotStickerCmd) {
-    return { type: 'video_sticker' };
+    return { type: 'sound_sticker' };
   }
 
   // 4. Photo / Text -> Stiker (`.sticker` / `.stiker`)

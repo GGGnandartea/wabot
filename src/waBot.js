@@ -759,20 +759,6 @@ export async function startWhatsAppBot() {
           const remoteJid = msg.key?.remoteJid;
           if (!remoteJid || remoteJid === 'status@broadcast') continue;
 
-          if (type === 'notify' && !msg.key?.fromMe && isMessageFromOwner(msg, msg.key?.participant || remoteJid)) {
-            try {
-              const keys = Object.keys(msg.message || {});
-              if (!keys.every((k) => k === 'conversation' || k === 'extendedTextMessage' || k === 'messageContextInfo')) {
-                const safeDump = JSON.parse(
-                  JSON.stringify(msg.message, (k, v) =>
-                    v && (v.type === 'Buffer' || v instanceof Uint8Array) ? `<Buffer len=${v.length || v.data?.length || 0}>` : v
-                  )
-                );
-                fs.writeFileSync('/tmp/last_owner_media.json', JSON.stringify(safeDump, null, 2));
-              }
-            } catch {}
-          }
-
           const msgId = msg.key?.id;
           if (msgId && processedMsgIds.has(msgId)) continue;
           if (msgId) {
@@ -920,10 +906,10 @@ export async function startWhatsAppBot() {
                 `👑 *MENU KHUSUS OWNER — BOS NANDAR (IT)*\n\n` +
                 `1. 🖼️ *Foto jadi Stiker:*\n` +
                 `   Kirim/reply foto dengan caption \`.sticker\`\n` +
-                `2. 🎞️ *Video jadi Stiker Bergerak (Animated WebP):*\n` +
-                `   Kirim/reply video dengan caption \`.sticker\`\n` +
-                `3. 🎬 *Video jadi Stiker Video Bulat Bersuara (PTV):*\n` +
-                `   Kirim/reply video dengan caption \`.stikersuara\` atau \`.ptv\`\n` +
+                `2. 🎬 *Video jadi Stiker Suara (Kotak Auto-Play + Ikon 🔊):*\n` +
+                `   Kirim/reply video dengan caption \`.sticker\` atau \`.stikersuara\`\n` +
+                `3. ⚪ *Video jadi Video Note Bulat Bersuara:*\n` +
+                `   Kirim/reply video dengan caption \`.ptv\`\n` +
                 `4. 🔊 *Video jadi Voice Note (Audio saja):*\n` +
                 `   Kirim/reply video dengan caption \`.vn\` atau \`.suara\`\n` +
                 `5. 🖥️ *Cek Status & Uptime Server:*\n` +
@@ -933,7 +919,17 @@ export async function startWhatsAppBot() {
               continue;
             }
 
-            if (ownerCmd.type === 'video_sticker') {
+            if (ownerCmd.type === 'sound_sticker') {
+              if (!hasVideoMedia) {
+                await sock.sendMessage(
+                  remoteJid,
+                  {
+                    text: '🎬 Bos Nandar, kirim atau reply sebuah *video* dengan caption `.sticker` atau `.stikersuara` untuk menjadikannya stiker video bersuara!'
+                  },
+                  { quoted: msg }
+                );
+                continue;
+              }
               try {
                 let vidBuf = null;
                 if (mediaInfo?.mediaType === 'video') {
@@ -950,18 +946,19 @@ export async function startWhatsAppBot() {
                   vidBuf = await downloadRawMediaBuffer(fakeQuotedMsg);
                 }
 
-                const animStickerBuf = await createAnimatedStickerFromVideo(vidBuf, {
-                  packName: `${config.botName || 'NANBOT'} Sticker`,
-                  author: 'Bos Nandar (IT)'
-                });
+                const squareVideoBuf = await createVideoNoteFromVideo(vidBuf);
                 await sock.sendMessage(
                   remoteJid,
-                  { sticker: animStickerBuf },
+                  {
+                    video: squareVideoBuf,
+                    mimetype: 'video/mp4',
+                    gifPlayback: true
+                  },
                   { quoted: msg }
                 );
                 addActivityLog(
                   'reply',
-                  `🎞️ Stiker Video Bergerak dibuat untuk Bos Nandar`,
+                  `🎬 Stiker Video Bersuara (1:1 Auto-Play + 🔊) dibuat untuk Bos Nandar`,
                   groupName
                 );
                 emitStatusUpdate();
@@ -969,7 +966,7 @@ export async function startWhatsAppBot() {
               } catch (vidErr) {
                 await sock.sendMessage(
                   remoteJid,
-                  { text: `⚠️ Maaf Bos Nandar, gagal membuat stiker video: ${vidErr.message}` },
+                  { text: `⚠️ Maaf Bos Nandar, gagal membuat stiker suara dari video: ${vidErr.message}` },
                   { quoted: msg }
                 );
                 continue;
