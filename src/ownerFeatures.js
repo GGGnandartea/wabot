@@ -4,6 +4,7 @@ import path from 'path';
 import { execFile, execSync } from 'child_process';
 import { promisify } from 'util';
 import { formatWibDateTime } from './reminderStore.js';
+import { addStickerExif } from './stickerService.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -117,6 +118,147 @@ export function buildServerUptimeReport({
     `   • RAM: ${usedMemMb} MB / ${totalMemMb} MB (${memPct}%)${diskInfo}\n\n` +
     `📦 *Data Bot:* ${groupsCount} Grup • ${notesCount} Catatan • ${remindersCount} Pengingat Aktif`
   );
+}
+
+/**
+ * Converts a video buffer into an animated WhatsApp WebP sticker (512x512, max 6s, <= 500 KB)
+ * Note: WhatsApp WebP sticker format does not support audio tracks.
+ */
+export async function createAnimatedStickerFromVideo(
+  videoBuffer,
+  { packName = 'NANBOT Sticker', author = 'Bos Nandar (IT)' } = {}
+) {
+  if (!videoBuffer || !Buffer.isBuffer(videoBuffer) || videoBuffer.length === 0) {
+    throw new Error('Video tidak ditemukan atau gagal diunduh.');
+  }
+
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const tmpIn = path.join(os.tmpdir(), `wabot-anim-in-${stamp}.mp4`);
+  const tmpOut = path.join(os.tmpdir(), `wabot-anim-out-${stamp}.webp`);
+
+  try {
+    fs.writeFileSync(tmpIn, videoBuffer);
+
+    const runConvert = async (fps, quality, duration) => {
+      await execFileAsync(
+        'ffmpeg',
+        [
+          '-y',
+          '-i',
+          tmpIn,
+          '-t',
+          String(duration),
+          '-vf',
+          `fps=${fps},scale=512:512:force_original_aspect_ratio=decrease,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=0x00000000,setsar=1`,
+          '-vcodec',
+          'libwebp',
+          '-lossless',
+          '0',
+          '-compression_level',
+          '6',
+          '-q:v',
+          String(quality),
+          '-loop',
+          '0',
+          '-preset',
+          'default',
+          '-an',
+          '-vsync',
+          '0',
+          tmpOut
+        ],
+        { timeout: 60000 }
+      );
+      return fs.existsSync(tmpOut) ? fs.readFileSync(tmpOut) : null;
+    };
+
+    // First attempt: 15fps, quality 50, max 6s
+    let webpBuf = await runConvert(15, 50, 6);
+    // WhatsApp animated sticker limit is ~500 KB; compress harder if needed
+    if (webpBuf && webpBuf.length > 480 * 1024) {
+      webpBuf = await runConvert(10, 30, 5);
+    }
+    if (!webpBuf || webpBuf.length === 0) {
+      throw new Error('Gagal membuat stiker animasi WebP dari video.');
+    }
+
+    return addStickerExif(webpBuf, packName, author);
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      throw new Error('ffmpeg belum terpasang di server.');
+    }
+    throw new Error(err.message || 'Gagal mengonversi video menjadi stiker bergerak.');
+  } finally {
+    try {
+      if (fs.existsSync(tmpIn)) fs.unlinkSync(tmpIn);
+    } catch {}
+    try {
+      if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+    } catch {}
+  }
+}
+
+/**
+ * Converts a video buffer into a WhatsApp Video Note (PTV circular video WITH sound, 1:1 480x480)
+ */
+export async function createVideoNoteFromVideo(videoBuffer) {
+  if (!videoBuffer || !Buffer.isBuffer(videoBuffer) || videoBuffer.length === 0) {
+    throw new Error('Video tidak ditemukan atau gagal diunduh.');
+  }
+
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const tmpIn = path.join(os.tmpdir(), `wabot-ptv-in-${stamp}.mp4`);
+  const tmpOut = path.join(os.tmpdir(), `wabot-ptv-out-${stamp}.mp4`);
+
+  try {
+    fs.writeFileSync(tmpIn, videoBuffer);
+
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-i',
+        tmpIn,
+        '-t',
+        '60',
+        '-vf',
+        'crop=min(iw\\,ih):min(iw\\,ih),scale=480:480',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-crf',
+        '28',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        '-b:a',
+        '96k',
+        '-movflags',
+        '+faststart',
+        tmpOut
+      ],
+      { timeout: 90000 }
+    );
+
+    if (!fs.existsSync(tmpOut)) {
+      throw new Error('Gagal membuat video note bersuara.');
+    }
+    return fs.readFileSync(tmpOut);
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      throw new Error('ffmpeg belum terpasang di server.');
+    }
+    throw new Error(err.message || 'Gagal mengonversi video menjadi video note bersuara.');
+  } finally {
+    try {
+      if (fs.existsSync(tmpIn)) fs.unlinkSync(tmpIn);
+    } catch {}
+    try {
+      if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+    } catch {}
+  }
 }
 
 /**
@@ -238,22 +380,30 @@ export function parseOwnerOnlyCommand(rawText = '', cleanedQuestion = '', { hasI
     return { type: 'owner_menu' };
   }
 
-  // 3. Video -> Stiker Suara (Voice Note)
-  const isVoiceStickerCmd =
-    /^[.!/]?(?:stik?ker\s*suara|sticker\s*suara|suara|vn|voicenote|audio|sound)\b/i.test(raw) ||
-    /^[.!/]?(?:stik?ker\s*suara|sticker\s*suara|suara|vn|voicenote|audio|sound)\b/i.test(q) ||
-    /\b(?:buat(?:kan)?|bikin(?:in)?|jadi(?:in|kan)?)\s+(?:stik?ker\s+suara|sticker\s+suara|suara|vn)\b/i.test(q);
+  // 3. Video Note Bulat Bersuara (PTV) -> `.ptv` / `.stikersuara` / `.stickersuara`
+  const isVideoNoteCmd =
+    /^[.!/]?(?:ptv|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(raw) ||
+    /^[.!/]?(?:ptv|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(q);
 
+  // 4. Audio Voice Note -> `.vn` / `.suara` / `.audio` / `.sound`
+  const isVoiceNoteCmd =
+    /^[.!/]?(?:suara|vn|voicenote|audio|sound)\b/i.test(raw) ||
+    /^[.!/]?(?:suara|vn|voicenote|audio|sound)\b/i.test(q);
+
+  // 5. `.sticker` / `.stiker`
   const isDotStickerCmd =
     /^[.!/](?:stik?ker|sticker)\b/i.test(raw) ||
     /^(?:[.!/])?(?:stik?ker|sticker)\b/i.test(q) ||
     /\b(?:buat(?:kan)?|bikin(?:in)?|jadi(?:in|kan)?)\s+(?:stik?ker|sticker)\b/i.test(q);
 
-  if (hasVideo && (isVoiceStickerCmd || isDotStickerCmd)) {
+  if (isVideoNoteCmd) {
+    return { type: 'video_note' };
+  }
+  if (isVoiceNoteCmd) {
     return { type: 'voice_sticker' };
   }
-  if (isVoiceStickerCmd) {
-    return { type: 'voice_sticker' };
+  if (hasVideo && isDotStickerCmd) {
+    return { type: 'video_sticker' };
   }
 
   // 4. Photo / Text -> Stiker (`.sticker` / `.stiker`)

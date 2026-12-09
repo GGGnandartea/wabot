@@ -42,6 +42,8 @@ import {
   OWNER_ONLY_DENIAL_TEXT,
   buildOwnerDefenseReply,
   buildServerUptimeReport,
+  createAnimatedStickerFromVideo,
+  createVideoNoteFromVideo,
   detectOwnerInsult,
   extractVoiceStickerFromVideo,
   parseOwnerOnlyCommand
@@ -533,10 +535,10 @@ function checkBotTrigger(text, contextInfo) {
     }
   }
 
-  // 4. Direct commands: .sticker / .stiker / .suara / .stikersuara / .vn / .uptime / .menuowner
+  // 4. Direct commands: .sticker / .stiker / .ptv / .stikersuara / .suara / .vn / .uptime / .menuowner
   const isDirectSpecialCmd =
-    /^(?:[.!/])?(?:stik?ker|sticker|stik?ker\s*suara|sticker\s*suara)\b/i.test(text.trim()) ||
-    /^[.!/](?:uptime|suara|vn|voicenote|audio|sound|menuowner|ownermenu)\b/i.test(text.trim());
+    /^(?:[.!/])?(?:stik?ker|sticker|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(text.trim()) ||
+    /^[.!/](?:ptv|uptime|suara|vn|voicenote|audio|sound|menuowner|ownermenu)\b/i.test(text.trim());
 
   const triggered = isMentioned || isQuotingBot || Boolean(matchedPrefix) || isDirectSpecialCmd;
   if (!triggered) {
@@ -903,14 +905,115 @@ export async function startWhatsAppBot() {
               const ownerMenuText =
                 `👑 *MENU KHUSUS OWNER — BOS NANDAR (IT)*\n\n` +
                 `1. 🖼️ *Foto jadi Stiker:*\n` +
-                `   Kirim/reply foto dengan caption \`.sticker\` (atau \`.sticker kata-kata meme\`)\n` +
-                `2. 🔊 *Video jadi Stiker Suara (Voice Note):*\n` +
-                `   Kirim/reply video dengan caption \`.sticker\`, \`.suara\`, \`.stikersuara\`, atau \`.vn\`\n` +
-                `3. 🖥️ *Cek Status & Uptime Server:*\n` +
+                `   Kirim/reply foto dengan caption \`.sticker\`\n` +
+                `2. 🎞️ *Video jadi Stiker Bergerak (Animated WebP):*\n` +
+                `   Kirim/reply video dengan caption \`.sticker\`\n` +
+                `3. 🎬 *Video jadi Stiker Video Bulat Bersuara (PTV):*\n` +
+                `   Kirim/reply video dengan caption \`.stikersuara\` atau \`.ptv\`\n` +
+                `4. 🔊 *Video jadi Voice Note (Audio saja):*\n` +
+                `   Kirim/reply video dengan caption \`.vn\` atau \`.suara\`\n` +
+                `5. 🖥️ *Cek Status & Uptime Server:*\n` +
                 `   Ketik \`.uptime\`\n\n` +
                 `_Semua menu di atas terkunci khusus untuk nomor Owner (+${config.ownerNumber})._`;
               await sock.sendMessage(remoteJid, { text: ownerMenuText }, { quoted: msg });
               continue;
+            }
+
+            if (ownerCmd.type === 'video_sticker') {
+              try {
+                let vidBuf = null;
+                if (mediaInfo?.mediaType === 'video') {
+                  vidBuf = await downloadRawMediaBuffer(msg);
+                } else if (quotedMediaInfo?.mediaType === 'video' && quotedUnwrapped) {
+                  const fakeQuotedMsg = {
+                    key: {
+                      remoteJid,
+                      id: contextInfo?.stanzaId || `quoted-${Date.now()}`,
+                      participant: contextInfo?.participant
+                    },
+                    message: quotedUnwrapped
+                  };
+                  vidBuf = await downloadRawMediaBuffer(fakeQuotedMsg);
+                }
+
+                const animStickerBuf = await createAnimatedStickerFromVideo(vidBuf, {
+                  packName: `${config.botName || 'NANBOT'} Sticker`,
+                  author: 'Bos Nandar (IT)'
+                });
+                await sock.sendMessage(
+                  remoteJid,
+                  { sticker: animStickerBuf },
+                  { quoted: msg }
+                );
+                addActivityLog(
+                  'reply',
+                  `🎞️ Stiker Video Bergerak dibuat untuk Bos Nandar`,
+                  groupName
+                );
+                emitStatusUpdate();
+                continue;
+              } catch (vidErr) {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: `⚠️ Maaf Bos Nandar, gagal membuat stiker video: ${vidErr.message}` },
+                  { quoted: msg }
+                );
+                continue;
+              }
+            }
+
+            if (ownerCmd.type === 'video_note') {
+              if (!hasVideoMedia) {
+                await sock.sendMessage(
+                  remoteJid,
+                  {
+                    text: '🎬 Bos Nandar, kirim atau reply sebuah *video* dengan caption `.stikersuara` atau `.ptv` untuk membuat stiker video bulat yang bisa di-play bersuara!'
+                  },
+                  { quoted: msg }
+                );
+                continue;
+              }
+              try {
+                let vidBuf = null;
+                if (mediaInfo?.mediaType === 'video') {
+                  vidBuf = await downloadRawMediaBuffer(msg);
+                } else if (quotedMediaInfo?.mediaType === 'video' && quotedUnwrapped) {
+                  const fakeQuotedMsg = {
+                    key: {
+                      remoteJid,
+                      id: contextInfo?.stanzaId || `quoted-${Date.now()}`,
+                      participant: contextInfo?.participant
+                    },
+                    message: quotedUnwrapped
+                  };
+                  vidBuf = await downloadRawMediaBuffer(fakeQuotedMsg);
+                }
+
+                const ptvBuf = await createVideoNoteFromVideo(vidBuf);
+                await sock.sendMessage(
+                  remoteJid,
+                  {
+                    video: ptvBuf,
+                    mimetype: 'video/mp4',
+                    ptv: true
+                  },
+                  { quoted: msg }
+                );
+                addActivityLog(
+                  'reply',
+                  `🎬 Video Note Bersuara (PTV) dibuat untuk Bos Nandar`,
+                  groupName
+                );
+                emitStatusUpdate();
+                continue;
+              } catch (ptvErr) {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: `⚠️ Maaf Bos Nandar, gagal membuat stiker video bersuara (PTV): ${ptvErr.message}` },
+                  { quoted: msg }
+                );
+                continue;
+              }
             }
 
             if (ownerCmd.type === 'voice_sticker') {

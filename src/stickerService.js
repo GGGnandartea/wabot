@@ -42,7 +42,7 @@ function wrapTextLines(text, maxCharsPerLine = 16, maxLines = 6) {
 /**
  * Injects WhatsApp Sticker EXIF metadata (Pack Name & Publisher) into a WebP buffer
  */
-function addStickerExif(webpBuffer, packName = 'NANBOT Sticker', author = 'Bos Nandar') {
+export function addStickerExif(webpBuffer, packName = 'NANBOT Sticker', author = 'Bos Nandar') {
   try {
     const json = JSON.stringify({
       'sticker-pack-id': 'com.wabotai.nanbot.pack',
