@@ -380,6 +380,11 @@ export function parseOwnerOnlyCommand(rawText = '', cleanedQuestion = '', { hasI
     return { type: 'owner_menu' };
   }
 
+  // 2b. `.cek` (inspect quoted message structure)
+  if (/^[.!/]cek\b/i.test(raw) || /^[.!/]cek\b/i.test(q)) {
+    return { type: 'inspect_quoted' };
+  }
+
   // 3. Stiker Video Bersuara (kotak 1:1 auto-play loop + ikon speaker) -> `.stikersuara` / `.stickersuara` / `.stikervideo`
   const isSoundStickerCmd =
     /^[.!/]?(?:stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(raw) ||

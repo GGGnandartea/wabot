@@ -535,10 +535,10 @@ function checkBotTrigger(text, contextInfo) {
     }
   }
 
-  // 4. Direct commands: .sticker / .stiker / .ptv / .stikersuara / .suara / .vn / .uptime / .menuowner
+  // 4. Direct commands: .sticker / .stiker / .ptv / .stikersuara / .suara / .vn / .uptime / .menuowner / .cek
   const isDirectSpecialCmd =
     /^(?:[.!/])?(?:stik?ker|sticker|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(text.trim()) ||
-    /^[.!/](?:ptv|uptime|suara|vn|voicenote|audio|sound|menuowner|ownermenu)\b/i.test(text.trim());
+    /^[.!/](?:ptv|uptime|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek)\b/i.test(text.trim());
 
   const triggered = isMentioned || isQuotingBot || Boolean(matchedPrefix) || isDirectSpecialCmd;
   if (!triggered) {
@@ -898,6 +898,35 @@ export async function startWhatsAppBot() {
               await sock.sendMessage(remoteJid, { text: uptimeText }, { quoted: msg });
               addActivityLog('reply', `🖥️ Status Server (.uptime) dikirim ke Bos Nandar`, groupName);
               emitStatusUpdate();
+              continue;
+            }
+
+            if (ownerCmd.type === 'inspect_quoted') {
+              const qm = contextInfo?.quotedMessage;
+              if (!qm) {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: 'Reply pesan/stiker yang mau dicek formatnya lalu ketik `.cek`' },
+                  { quoted: msg }
+                );
+                continue;
+              }
+              const safeDump = JSON.stringify(
+                qm,
+                (k, v) =>
+                  v && (v.type === 'Buffer' || v instanceof Uint8Array)
+                    ? `<Buf ${v.length || v.data?.length || 0}B>`
+                    : v,
+                2
+              );
+              try {
+                fs.writeFileSync('/tmp/quoted_inspect.json', safeDump);
+              } catch {}
+              await sock.sendMessage(
+                remoteJid,
+                { text: `🔍 *Format Pesan:*\n\`\`\`\n${safeDump.slice(0, 1500)}\n\`\`\`` },
+                { quoted: msg }
+              );
               continue;
             }
 
