@@ -68,6 +68,18 @@ export const BACKUP_AI_PRESETS = {
   }
 };
 
+export function normalizePhoneNumber(phone) {
+  let cleaned = String(phone || '').replace(/[^0-9]/g, '');
+  if (cleaned.startsWith('0')) {
+    cleaned = '62' + cleaned.slice(1);
+  }
+  return cleaned;
+}
+
+const OWNER_SYSTEM_RULES = `
+7. IDENTITAS PEMILIK BOT (WAJIB DIINGAT): Pemilik dan pencipta bot ini adalah *Nandar* (*Bos Nandar*), dia adalah seorang *IT* yang hebat.
+8. LARANGAN KERAS MENGHINA OWNER: TIDAK BOLEH ada siapa pun yang menghina, mengejek, merendahkan, atau berkata kasar tentang Nandar / Bos Nandar! Jika ada anggota grup yang menghina, mengatai kasar, atau mengajakmu menjelekkan Nandar / Bos Nandar, kamu WAJIB langsung membela Bos Nandar dengan tegas, menegur pengirimnya agar sopan, dan mengingatkan bahwa Bos Nandar adalah seorang IT sekaligus pemilik bot ini. JANGAN PERNAH ikut-ikutan menghina atau merendahkan Nandar.`;
+
 const DEFAULT_CONFIG = {
   geminiApiKey: process.env.GEMINI_API_KEY || '',
   geminiModel: normalizeGeminiModel(process.env.GEMINI_MODEL || 'gemini-3.8-flash'),
@@ -81,6 +93,11 @@ const DEFAULT_CONFIG = {
   googleDriveScriptUrl: process.env.GOOGLE_DRIVE_SCRIPT_URL || '',
   googleDriveFolderName: 'WabotAI_Files',
   botName: 'NANBOT',
+  ownerNumber: '6282116847292',
+  ownerName: 'Nandar',
+  ownerTitle: 'Bos Nandar',
+  ownerRole: 'seorang IT',
+  ownerLid: '',
   maxMessagesPerGroup: 500,
   recentContextCount: 80,
   searchMatchLimit: 40,
@@ -96,7 +113,7 @@ Tugas utamamu:
 3. Jika diberikan data di bagian [🌐 DATA REAL-TIME DARI INTERNET (CUACA / KURS / BERITA / WIKIPEDIA)], gunakan data tersebut untuk menjawab pertanyaan cuaca, berita terkini, kurs mata uang, atau pengetahuan umum secara lengkap dan informatif.
 4. Gunakan format teks WhatsApp yang rapi bila perlu (*tebal* dengan satu bintang, _miring_ dengan underscore, dan daftar poin).
 5. Jika di tag atau apapun maka kamu akan menjawab terlebih dahulu kamu adalah Nanbot siap membantu.
-6. Jika pengguna meminta fitur eksternal khusus yang datanya benar-benar tidak tersedia di [🌐 DATA REAL-TIME DARI INTERNET], jawab dengan kalimat: "Bos nandar belum menambahkan fitur tersebut maaf ya, minta dia nambahin aja dia pedit soalnya"`
+6. Jika pengguna meminta fitur eksternal khusus yang datanya benar-benar tidak tersedia di [🌐 DATA REAL-TIME DARI INTERNET], jawab dengan kalimat: "Bos nandar belum menambahkan fitur tersebut maaf ya, minta dia nambahin aja dia pedit soalnya"${OWNER_SYSTEM_RULES}`
 };
 
 if (!fs.existsSync(DATA_DIR)) {
@@ -132,9 +149,17 @@ export function loadConfig() {
           .filter(Boolean);
       }
 
+      if (
+        parsed.systemPrompt &&
+        !parsed.systemPrompt.includes('IDENTITAS PEMILIK BOT')
+      ) {
+        parsed.systemPrompt = `${parsed.systemPrompt.trim()}\n${OWNER_SYSTEM_RULES}`;
+      }
+
       currentConfig = {
         ...DEFAULT_CONFIG,
         ...parsed,
+        ownerNumber: normalizePhoneNumber(parsed.ownerNumber || DEFAULT_CONFIG.ownerNumber),
         geminiModel: normalizeGeminiModel(parsed.geminiModel)
       };
       if (!currentConfig.geminiApiKey && process.env.GEMINI_API_KEY) {
@@ -159,6 +184,7 @@ export function saveConfig(newValues) {
     ...currentConfig,
     ...newValues,
     geminiModel: normalizeGeminiModel(newValues.geminiModel ?? currentConfig.geminiModel),
+    ownerNumber: normalizePhoneNumber(newValues.ownerNumber ?? currentConfig.ownerNumber ?? '6282116847292'),
     autoFallbackGemini:
       newValues.autoFallbackGemini !== undefined
         ? Boolean(newValues.autoFallbackGemini)

@@ -13,7 +13,7 @@ import fs from 'fs';
 import path from 'path';
 import { EventEmitter } from 'events';
 import { fileURLToPath } from 'url';
-import { getConfig } from './config.js';
+import { getConfig, saveConfig, normalizePhoneNumber } from './config.js';
 import {
   addGroupMessage,
   upsertGroupMetadata,
@@ -38,6 +38,14 @@ import {
   createWhatsAppSticker,
   parseStickerCommand
 } from './stickerService.js';
+import {
+  OWNER_ONLY_DENIAL_TEXT,
+  buildOwnerDefenseReply,
+  buildServerUptimeReport,
+  detectOwnerInsult,
+  extractVoiceStickerFromVideo,
+  parseOwnerOnlyCommand
+} from './ownerFeatures.js';
 import {
   addReminder,
   deleteReminderByQuery,
@@ -69,6 +77,53 @@ let reconnectTimer = null;
 let isStarting = false;
 let reminderSchedulerTimer = null;
 let isCheckingReminders = false;
+const botStartedAt = Date.now();
+const lidToPhoneMap = new Map();
+
+function indexGroupParticipants(meta) {
+  if (!meta || !Array.isArray(meta.participants)) return;
+  const config = getConfig();
+  const ownerPhone = normalizePhoneNumber(config.ownerNumber || '6282116847292');
+  for (const p of meta.participants) {
+    const idNum = getIdNumber(p.id);
+    const phoneNum = getIdNumber(p.phoneNumber || (p.id?.endsWith('@s.whatsapp.net') ? p.id : ''));
+    const lidNum = getIdNumber(p.lid || (p.id?.endsWith('@lid') ? p.id : ''));
+    if (lidNum && phoneNum) {
+      lidToPhoneMap.set(lidNum, phoneNum);
+      if (phoneNum === ownerPhone && config.ownerLid !== lidNum) {
+        saveConfig({ ownerLid: lidNum });
+      }
+    } else if (idNum && phoneNum && idNum !== phoneNum) {
+      lidToPhoneMap.set(idNum, phoneNum);
+    }
+  }
+}
+
+function isMessageFromOwner(msg, senderJid) {
+  const config = getConfig();
+  const ownerPhone = normalizePhoneNumber(config.ownerNumber || '6282116847292');
+  const ownerLid = String(config.ownerLid || '').replace(/[^0-9]/g, '');
+
+  const candidates = [
+    msg?.key?.participantAlt,
+    msg?.key?.participant,
+    msg?.key?.remoteJidAlt,
+    msg?.key?.remoteJid,
+    msg?.participant,
+    senderJid
+  ]
+    .filter(Boolean)
+    .map((j) => getIdNumber(j))
+    .filter(Boolean);
+
+  for (const num of candidates) {
+    if (normalizePhoneNumber(num) === ownerPhone) return true;
+    if (ownerLid && num === ownerLid) return true;
+    const mappedPhone = lidToPhoneMap.get(num);
+    if (mappedPhone && normalizePhoneNumber(mappedPhone) === ownerPhone) return true;
+  }
+  return false;
+}
 
 async function processDueReminders() {
   if (isCheckingReminders || !sock || connectionStatus !== 'connected') return;
@@ -219,12 +274,13 @@ function extractTextAndContext(rawMsgContent) {
 
   const docMsg = m.documentMessage;
   const imgMsg = m.imageMessage;
+  const vidMsg = m.videoMessage;
 
   let text =
     m.conversation ||
     m.extendedTextMessage?.text ||
     imgMsg?.caption ||
-    m.videoMessage?.caption ||
+    vidMsg?.caption ||
     docMsg?.caption ||
     m.buttonsResponseMessage?.selectedDisplayText ||
     m.listResponseMessage?.title ||
@@ -238,7 +294,7 @@ function extractTextAndContext(rawMsgContent) {
   const contextInfo =
     m.extendedTextMessage?.contextInfo ||
     imgMsg?.contextInfo ||
-    m.videoMessage?.contextInfo ||
+    vidMsg?.contextInfo ||
     docMsg?.contextInfo ||
     null;
 
@@ -257,6 +313,14 @@ function extractTextAndContext(rawMsgContent) {
       originalName: `foto-${Date.now()}.${ext}`,
       mimeType: imgMsg.mimetype || 'image/jpeg',
       fileLength: Number(imgMsg.fileLength || 0)
+    };
+  } else if (vidMsg) {
+    const ext = (vidMsg.mimetype || 'video/mp4').split('/')[1]?.split(';')[0] || 'mp4';
+    mediaInfo = {
+      mediaType: 'video',
+      originalName: `video-${Date.now()}.${ext}`,
+      mimeType: vidMsg.mimetype || 'video/mp4',
+      fileLength: Number(vidMsg.fileLength || 0)
     };
   }
 
@@ -399,6 +463,7 @@ async function resolveGroupName(groupId) {
   if (sock) {
     try {
       const meta = await sock.groupMetadata(groupId);
+      indexGroupParticipants(meta);
       if (meta?.subject) {
         groupNamesCache.set(groupId, meta.subject);
         upsertGroupMetadata(groupId, meta.subject);
@@ -468,10 +533,12 @@ function checkBotTrigger(text, contextInfo) {
     }
   }
 
-  // 4. Also allow direct "stiker" / ".stiker" / "!stiker" command when sending or replying to a photo!
-  const isDirectStickerCmd = /^(?:[.!/])?(?:stik?ker|sticker)\b/i.test(text.trim());
+  // 4. Direct commands: .sticker / .stiker / .suara / .stikersuara / .vn / .uptime / .menuowner
+  const isDirectSpecialCmd =
+    /^(?:[.!/])?(?:stik?ker|sticker|stik?ker\s*suara|sticker\s*suara)\b/i.test(text.trim()) ||
+    /^[.!/](?:uptime|suara|vn|voicenote|audio|sound|menuowner|ownermenu)\b/i.test(text.trim());
 
-  const triggered = isMentioned || isQuotingBot || Boolean(matchedPrefix) || isDirectStickerCmd;
+  const triggered = isMentioned || isQuotingBot || Boolean(matchedPrefix) || isDirectSpecialCmd;
   if (!triggered) {
     return { triggered: false, cleanQuestion: '' };
   }
@@ -488,7 +555,7 @@ function checkBotTrigger(text, contextInfo) {
     const escaped = matchedPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     cleaned = cleaned.replace(new RegExp(`^${escaped}[\\s:,]*`, 'i'), '');
   }
-  cleaned = cleaned.replace(/^[.!/](?=stik?ker|sticker\b)/i, '').trim();
+  cleaned = cleaned.trim();
 
   return {
     triggered: true,
@@ -499,7 +566,7 @@ function checkBotTrigger(text, contextInfo) {
       ? 'reply'
       : matchedPrefix
       ? 'prefix'
-      : 'sticker'
+      : 'command'
   };
 }
 
@@ -592,6 +659,7 @@ export async function startWhatsAppBot() {
         try {
           const groups = await sock.groupFetchAllParticipating();
           for (const [gId, meta] of Object.entries(groups)) {
+            indexGroupParticipants(meta);
             if (meta?.subject) {
               groupNamesCache.set(gId, meta.subject);
               upsertGroupMetadata(gId, meta.subject);
@@ -743,8 +811,23 @@ export async function startWhatsAppBot() {
           if (type !== 'notify' || msg.key?.fromMe) continue;
 
           const config = getConfig();
+          const isOwner = isMessageFromOwner(msg, senderJid);
 
-          if (!isGroup && !config.allowPrivateChat) continue;
+          // Anti-insult guard: nobody (other than owner) may insult Bos Nandar!
+          if (!isOwner && detectOwnerInsult(text)) {
+            const defenseMsg = buildOwnerDefenseReply(senderName);
+            await sock.sendMessage(remoteJid, { text: defenseMsg }, { quoted: msg });
+            addActivityLog(
+              'info',
+              `🛡️ Membela Bos Nandar di "${groupName}"`,
+              `Menegur ${senderName} karena menghina pemilik bot`
+            );
+            emitStatusUpdate();
+            continue;
+          }
+
+          // Allow Owner to always use private chat commands even if allowPrivateChat is off
+          if (!isGroup && !config.allowPrivateChat && !isOwner) continue;
           if (
             isGroup &&
             Array.isArray(config.allowedGroups) &&
@@ -763,7 +846,7 @@ export async function startWhatsAppBot() {
           const question = triggerCheck.cleanQuestion;
           addActivityLog(
             'mention',
-            `Pesan dari ${senderName} di "${groupName}"`,
+            `Pesan dari ${senderName}${isOwner ? ' 👑 (Owner)' : ''} di "${groupName}"`,
             question || '(Lampiran / Tanpa teks)'
           );
 
@@ -774,60 +857,175 @@ export async function startWhatsAppBot() {
           }
 
           // ==========================================================
-          // A. CHECK STICKER COMMAND ("stiker", "stiker <kata-kata>")
+          // A. OWNER-ONLY COMMANDS (.sticker, video -> stiker suara, .uptime, .menuowner)
           // ==========================================================
           const hasImageMedia =
             mediaInfo?.mediaType === 'image' || quotedMediaInfo?.mediaType === 'image';
-          const stickerCmd = parseStickerCommand(question, hasImageMedia);
+          const hasVideoMedia =
+            mediaInfo?.mediaType === 'video' || quotedMediaInfo?.mediaType === 'video';
+          const ownerCmd = parseOwnerOnlyCommand(text, question, {
+            hasImage: hasImageMedia,
+            hasVideo: hasVideoMedia
+          });
 
-          if (stickerCmd.isSticker) {
-            try {
-              let imgBuf = null;
-              if (mediaInfo?.mediaType === 'image') {
-                imgBuf = await downloadRawMediaBuffer(msg);
-              } else if (quotedMediaInfo?.mediaType === 'image' && quotedUnwrapped) {
-                const fakeQuotedMsg = {
-                  key: {
-                    remoteJid,
-                    id: contextInfo?.stanzaId || `quoted-${Date.now()}`,
-                    participant: contextInfo?.participant
-                  },
-                  message: quotedUnwrapped
-                };
-                imgBuf = await downloadRawMediaBuffer(fakeQuotedMsg);
-              }
-
-              const stickerBuffer = await createWhatsAppSticker({
-                imageBuffer: imgBuf,
-                text: stickerCmd.stickerText,
-                packName: `${config.botName || 'NANBOT'} Sticker`,
-                author: 'Bos Nandar'
-              });
-
+          if (ownerCmd.type !== 'none') {
+            if (!isOwner) {
               await sock.sendMessage(
                 remoteJid,
-                { sticker: stickerBuffer },
+                { text: OWNER_ONLY_DENIAL_TEXT },
                 { quoted: msg }
               );
-
               addActivityLog(
-                'reply',
-                `✨ Stiker Dibuat untuk ${senderName} (${groupName})`,
-                imgBuf
-                  ? stickerCmd.stickerText
-                    ? `Foto + Teks: "${stickerCmd.stickerText}"`
-                    : 'Foto -> Stiker'
-                  : `Stiker Kata-Kata: "${stickerCmd.stickerText}"`
+                'info',
+                `🚫 Akses Ditolak (${ownerCmd.type}) — ${senderName}`,
+                `Bukan pemilik bot (${groupName})`
               );
               emitStatusUpdate();
               continue;
-            } catch (stickerErr) {
-              await sock.sendMessage(
-                remoteJid,
-                { text: `⚠️ Maaf, gagal membuat stiker: ${stickerErr.message}` },
-                { quoted: msg }
-              );
+            }
+
+            if (ownerCmd.type === 'uptime') {
+              const uptimeText = buildServerUptimeReport({
+                botStartedAt,
+                botName: config.botName || 'NANBOT',
+                botInfo,
+                groupsCount: getGroupsSummary().length,
+                notesCount: getAllSavedNotes().length,
+                remindersCount: getAllReminders(false).length
+              });
+              await sock.sendMessage(remoteJid, { text: uptimeText }, { quoted: msg });
+              addActivityLog('reply', `🖥️ Status Server (.uptime) dikirim ke Bos Nandar`, groupName);
+              emitStatusUpdate();
               continue;
+            }
+
+            if (ownerCmd.type === 'owner_menu') {
+              const ownerMenuText =
+                `👑 *MENU KHUSUS OWNER — BOS NANDAR (IT)*\n\n` +
+                `1. 🖼️ *Foto jadi Stiker:*\n` +
+                `   Kirim/reply foto dengan caption \`.sticker\` (atau \`.sticker kata-kata meme\`)\n` +
+                `2. 🔊 *Video jadi Stiker Suara (Voice Note):*\n` +
+                `   Kirim/reply video dengan caption \`.sticker\`, \`.suara\`, \`.stikersuara\`, atau \`.vn\`\n` +
+                `3. 🖥️ *Cek Status & Uptime Server:*\n` +
+                `   Ketik \`.uptime\`\n\n` +
+                `_Semua menu di atas terkunci khusus untuk nomor Owner (+${config.ownerNumber})._`;
+              await sock.sendMessage(remoteJid, { text: ownerMenuText }, { quoted: msg });
+              continue;
+            }
+
+            if (ownerCmd.type === 'voice_sticker') {
+              if (!hasVideoMedia) {
+                await sock.sendMessage(
+                  remoteJid,
+                  {
+                    text: '🎬 Bos Nandar, kirim atau reply sebuah *video* dengan caption `.sticker` / `.suara` / `.vn` untuk mengubahnya menjadi stiker suara!'
+                  },
+                  { quoted: msg }
+                );
+                continue;
+              }
+              try {
+                let vidBuf = null;
+                if (mediaInfo?.mediaType === 'video') {
+                  vidBuf = await downloadRawMediaBuffer(msg);
+                } else if (quotedMediaInfo?.mediaType === 'video' && quotedUnwrapped) {
+                  const fakeQuotedMsg = {
+                    key: {
+                      remoteJid,
+                      id: contextInfo?.stanzaId || `quoted-${Date.now()}`,
+                      participant: contextInfo?.participant
+                    },
+                    message: quotedUnwrapped
+                  };
+                  vidBuf = await downloadRawMediaBuffer(fakeQuotedMsg);
+                }
+
+                const audioBuf = await extractVoiceStickerFromVideo(vidBuf);
+                await sock.sendMessage(
+                  remoteJid,
+                  {
+                    audio: audioBuf,
+                    mimetype: 'audio/ogg; codecs=opus',
+                    ptt: true
+                  },
+                  { quoted: msg }
+                );
+                addActivityLog(
+                  'reply',
+                  `🔊 Stiker Suara (VN) dari Video dibuat untuk Bos Nandar`,
+                  groupName
+                );
+                emitStatusUpdate();
+                continue;
+              } catch (vidErr) {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: `⚠️ Maaf Bos Nandar, gagal membuat stiker suara dari video: ${vidErr.message}` },
+                  { quoted: msg }
+                );
+                continue;
+              }
+            }
+
+            if (ownerCmd.type === 'photo_sticker') {
+              if (!hasImageMedia && !ownerCmd.stickerText) {
+                await sock.sendMessage(
+                  remoteJid,
+                  {
+                    text: '🖼️ Bos Nandar, kirim atau reply sebuah *foto* dengan caption `.sticker` untuk menjadikannya stiker!'
+                  },
+                  { quoted: msg }
+                );
+                continue;
+              }
+              try {
+                let imgBuf = null;
+                if (mediaInfo?.mediaType === 'image') {
+                  imgBuf = await downloadRawMediaBuffer(msg);
+                } else if (quotedMediaInfo?.mediaType === 'image' && quotedUnwrapped) {
+                  const fakeQuotedMsg = {
+                    key: {
+                      remoteJid,
+                      id: contextInfo?.stanzaId || `quoted-${Date.now()}`,
+                      participant: contextInfo?.participant
+                    },
+                    message: quotedUnwrapped
+                  };
+                  imgBuf = await downloadRawMediaBuffer(fakeQuotedMsg);
+                }
+
+                const stickerBuffer = await createWhatsAppSticker({
+                  imageBuffer: imgBuf,
+                  text: ownerCmd.stickerText,
+                  packName: `${config.botName || 'NANBOT'} Sticker`,
+                  author: 'Bos Nandar (IT)'
+                });
+
+                await sock.sendMessage(
+                  remoteJid,
+                  { sticker: stickerBuffer },
+                  { quoted: msg }
+                );
+
+                addActivityLog(
+                  'reply',
+                  `✨ Stiker Dibuat untuk Bos Nandar (${groupName})`,
+                  imgBuf
+                    ? ownerCmd.stickerText
+                      ? `Foto + Teks: "${ownerCmd.stickerText}"`
+                      : 'Foto -> Stiker'
+                    : `Stiker Kata-Kata: "${ownerCmd.stickerText}"`
+                );
+                emitStatusUpdate();
+                continue;
+              } catch (stickerErr) {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: `⚠️ Maaf Bos Nandar, gagal membuat stiker: ${stickerErr.message}` },
+                  { quoted: msg }
+                );
+                continue;
+              }
             }
           }
 

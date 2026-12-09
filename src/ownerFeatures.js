@@ -1,0 +1,276 @@
+import os from 'os';
+import fs from 'fs';
+import path from 'path';
+import { execFile, execSync } from 'child_process';
+import { promisify } from 'util';
+import { formatWibDateTime } from './reminderStore.js';
+
+const execFileAsync = promisify(execFile);
+
+export const OWNER_ONLY_DENIAL_TEXT =
+  'maaf menu tersebut hanya khusus untuk pemilik bot ini ( Bos Nandar )';
+
+/**
+ * Formats milliseconds into human-readable Indonesian duration (e.g. "2 hari, 5 jam, 12 menit, 30 detik")
+ */
+export function formatDurationId(ms) {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(totalSec / 86400);
+  const hours = Math.floor((totalSec % 86400) / 3600);
+  const minutes = Math.floor((totalSec % 3600) / 60);
+  const seconds = totalSec % 60;
+
+  const parts = [];
+  if (days > 0) parts.push(`${days} hari`);
+  if (hours > 0) parts.push(`${hours} jam`);
+  if (minutes > 0) parts.push(`${minutes} menit`);
+  parts.push(`${seconds} detik`);
+  return parts.join(', ');
+}
+
+function getOsPrettyName() {
+  try {
+    if (process.platform === 'linux' && fs.existsSync('/etc/os-release')) {
+      const content = fs.readFileSync('/etc/os-release', 'utf-8');
+      const m = content.match(/^PRETTY_NAME=(?:"([^"]+)"|(.+))$/m);
+      if (m) return (m[1] || m[2] || '').trim();
+    }
+  } catch {
+    // Fallback below
+  }
+  return `${os.type()} ${os.release()}`;
+}
+
+function getDiskSummary() {
+  if (process.platform !== 'linux') return '';
+  try {
+    const out = execSync('df -h / /mnt/sdcard 2>/dev/null || df -h /', {
+      encoding: 'utf-8',
+      timeout: 3000
+    });
+    const lines = out
+      .trim()
+      .split('\n')
+      .slice(1)
+      .filter(Boolean);
+    const seen = new Set();
+    const formatted = [];
+    for (const line of lines) {
+      const cols = line.trim().split(/\s+/);
+      if (cols.length >= 6) {
+        const mount = cols[cols.length - 1];
+        if (seen.has(mount)) continue;
+        seen.add(mount);
+        formatted.push(`   • \`${mount}\`: ${cols[2]} / ${cols[1]} (${cols[4]})`);
+      }
+    }
+    return formatted.length > 0 ? `\n💾 *Penyimpanan:*\n${formatted.join('\n')}` : '';
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Builds the detailed server & bot status report for the owner's `.uptime` command
+ */
+export function buildServerUptimeReport({
+  botStartedAt,
+  botName = 'NANBOT',
+  botInfo = {},
+  groupsCount = 0,
+  notesCount = 0,
+  remindersCount = 0
+}) {
+  const now = Date.now();
+  const botUptimeMs = Math.max(0, now - (botStartedAt || now));
+  const osUptimeMs = Math.max(0, os.uptime() * 1000);
+  const serverBootAt = now - osUptimeMs;
+
+  const totalMemMb = Math.round(os.totalmem() / (1024 * 1024));
+  const freeMemMb = Math.round(os.freemem() / (1024 * 1024));
+  const usedMemMb = totalMemMb - freeMemMb;
+  const memPct = totalMemMb > 0 ? Math.round((usedMemMb / totalMemMb) * 100) : 0;
+
+  const cpus = os.cpus() || [];
+  const loadAvg = os.loadavg ? os.loadavg().map((n) => n.toFixed(2)).join(', ') : '-';
+  const osPretty = getOsPrettyName();
+  const diskInfo = getDiskSummary();
+
+  return (
+    `🖥️ *STATUS SERVER & BOT — ${botName}*\n` +
+    `_(Khusus Pemilik Bot: Bos Nandar — IT)_\n\n` +
+    `🟢 *Status Server:* ONLINE & AKTIF\n` +
+    `🤖 *Nomor Bot:* +${botInfo?.phoneNumber || '-'}\n\n` +
+    `⏱️ *Waktu Online Bot:*\n` +
+    `   • Mulai Online: ${formatWibDateTime(botStartedAt || now)}\n` +
+    `   • Lama Online: *${formatDurationId(botUptimeMs)}*\n\n` +
+    `⚡ *Waktu Online Server (STB/OS):*\n` +
+    `   • Server Hidup Sejak: ${formatWibDateTime(serverBootAt)}\n` +
+    `   • Lama Server Hidup: *${formatDurationId(osUptimeMs)}*\n\n` +
+    `🐧 *Sistem Operasi (OS):*\n` +
+    `   • OS: *${osPretty}*\n` +
+    `   • Kernel: ${os.type()} ${os.release()} (${os.arch()})\n` +
+    `   • Hostname: ${os.hostname()}\n` +
+    `   • Node.js: ${process.version}\n\n` +
+    `📊 *Resource Server:*\n` +
+    `   • CPU: ${cpus.length} Core (Load: ${loadAvg})\n` +
+    `   • RAM: ${usedMemMb} MB / ${totalMemMb} MB (${memPct}%)${diskInfo}\n\n` +
+    `📦 *Data Bot:* ${groupsCount} Grup • ${notesCount} Catatan • ${remindersCount} Pengingat Aktif`
+  );
+}
+
+/**
+ * Extracts audio from a video buffer and encodes it as WhatsApp Voice Note / Stiker Suara (OGG Opus)
+ */
+export async function extractVoiceStickerFromVideo(videoBuffer) {
+  if (!videoBuffer || !Buffer.isBuffer(videoBuffer) || videoBuffer.length === 0) {
+    throw new Error('Video tidak ditemukan atau gagal diunduh.');
+  }
+
+  const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const tmpIn = path.join(os.tmpdir(), `wabot-vid-${stamp}.mp4`);
+  const tmpOut = path.join(os.tmpdir(), `wabot-vn-${stamp}.ogg`);
+
+  try {
+    fs.writeFileSync(tmpIn, videoBuffer);
+
+    await execFileAsync(
+      'ffmpeg',
+      [
+        '-y',
+        '-i',
+        tmpIn,
+        '-vn',
+        '-c:a',
+        'libopus',
+        '-b:a',
+        '64k',
+        '-vbr',
+        'on',
+        '-compression_level',
+        '10',
+        '-ar',
+        '48000',
+        '-ac',
+        '1',
+        '-t',
+        '60',
+        tmpOut
+      ],
+      { timeout: 45000 }
+    );
+
+    if (!fs.existsSync(tmpOut)) {
+      throw new Error('Gagal menghasilkan audio stiker suara dari video.');
+    }
+
+    const audioBuffer = fs.readFileSync(tmpOut);
+    if (!audioBuffer || audioBuffer.length === 0) {
+      throw new Error('Video tidak memiliki trek suara (audio kosong).');
+    }
+
+    return audioBuffer;
+  } catch (err) {
+    if (err.code === 'ENOENT') {
+      throw new Error('ffmpeg belum terpasang di server. Mohon install ffmpeg terlebih dahulu.');
+    }
+    throw new Error(
+      err?.stderr?.includes('does not contain any stream')
+        ? 'Video tersebut tidak memiliki suara/audio.'
+        : err.message || 'Gagal mengonversi video menjadi stiker suara.'
+    );
+  } finally {
+    try {
+      if (fs.existsSync(tmpIn)) fs.unlinkSync(tmpIn);
+    } catch {
+      // Ignore cleanup error
+    }
+    try {
+      if (fs.existsSync(tmpOut)) fs.unlinkSync(tmpOut);
+    } catch {
+      // Ignore cleanup error
+    }
+  }
+}
+
+/**
+ * Detects whether a message is insulting the owner (Bos Nandar)
+ */
+export function detectOwnerInsult(text = '') {
+  const lower = String(text || '').toLowerCase();
+  if (!lower.trim()) return false;
+
+  const mentionsOwner = /\b(nandar|bos\s*nandar|owner|pemilik\s*bot|pencipta\s*bot)\b/i.test(lower);
+  if (!mentionsOwner) return false;
+
+  const insultRegex =
+    /\b(kontol|kntl|memek|mmk|anjing|anjg|anjir|bangsat|bgst|babi|tolol|tll|goblok|goblog|gblk|bodoh|bego|idiot|dungu|bloon|bajingan|asu|kampret|brengsek|sampah|tai|taik|jelek|cupu|homo|gay|bencong|banci|pelit|pedit|bacot|cacat|gila|sinting|pecundang|monyet|setan|iblis|laknat|miskin|kere|noob|lemah|puki|jancok|ngentot|ngewe|lonte|bangke|bodat|tai\s*kucing|otak\s*udang)\b/i;
+
+  return insultRegex.test(lower);
+}
+
+export function buildOwnerDefenseReply(senderName = 'Teman') {
+  return (
+    `⚠️ *STOP ${senderName}!*\n\n` +
+    `Dilarang keras menghina atau berkata kasar kepada *Bos Nandar*!\n` +
+    `Beliau adalah pemilik sekaligus pembuat bot ini — seorang *IT* keren yang sudah susah payah membangun sistem ini. Mohon jaga sopan santun ya! 🫡🛡️`
+  );
+}
+
+/**
+ * Parses owner-only commands:
+ * - `.uptime` (server status & uptime)
+ * - `.menuowner` (owner command guide)
+ * - `.sticker` / `.stiker` with photo (photo -> WebP sticker) or text
+ * - `.sticker` / `.stikersuara` / `.stickersuara` / `.suara` / `.vn` / `.audio` with video (video -> voice note / stiker suara)
+ */
+export function parseOwnerOnlyCommand(rawText = '', cleanedQuestion = '', { hasImage = false, hasVideo = false } = {}) {
+  const raw = String(rawText || '').trim();
+  const q = String(cleanedQuestion || raw).trim();
+
+  // 1. `.uptime`
+  if (/^[.!/]?uptime\b/i.test(raw) || /^[.!/]?uptime\b/i.test(q)) {
+    return { type: 'uptime' };
+  }
+
+  // 2. `.menuowner` / `.owner`
+  if (/^[.!/]?(?:menuowner|ownermenu|owner)\b/i.test(raw) || /^[.!/]?(?:menuowner|ownermenu)\b/i.test(q)) {
+    return { type: 'owner_menu' };
+  }
+
+  // 3. Video -> Stiker Suara (Voice Note)
+  const isVoiceStickerCmd =
+    /^[.!/]?(?:stik?ker\s*suara|sticker\s*suara|suara|vn|voicenote|audio|sound)\b/i.test(raw) ||
+    /^[.!/]?(?:stik?ker\s*suara|sticker\s*suara|suara|vn|voicenote|audio|sound)\b/i.test(q) ||
+    /\b(?:buat(?:kan)?|bikin(?:in)?|jadi(?:in|kan)?)\s+(?:stik?ker\s+suara|sticker\s+suara|suara|vn)\b/i.test(q);
+
+  const isDotStickerCmd =
+    /^[.!/](?:stik?ker|sticker)\b/i.test(raw) ||
+    /^(?:[.!/])?(?:stik?ker|sticker)\b/i.test(q) ||
+    /\b(?:buat(?:kan)?|bikin(?:in)?|jadi(?:in|kan)?)\s+(?:stik?ker|sticker)\b/i.test(q);
+
+  if (hasVideo && (isVoiceStickerCmd || isDotStickerCmd)) {
+    return { type: 'voice_sticker' };
+  }
+  if (isVoiceStickerCmd) {
+    return { type: 'voice_sticker' };
+  }
+
+  // 4. Photo / Text -> Stiker (`.sticker` / `.stiker`)
+  if (isDotStickerCmd) {
+    let stickerText = q
+      .replace(/^(?:[.!/])?(?:stik?ker|sticker)\b[\s:,-]*/i, '')
+      .replace(
+        /^(?:tolong\s+|bantu\s+)?(?:buat(?:kan)?|bikin(?:in)?|jadi(?:in|kan)?)\s+(?:foto\s+ini\s+|gambar\s+ini\s+)?(?:jadi\s+)?(?:stik?ker|sticker)\b[\s:,-]*/i,
+        ''
+      )
+      .trim();
+
+    if (hasImage || stickerText.length > 0) {
+      return { type: 'photo_sticker', stickerText };
+    }
+    return { type: 'photo_sticker', stickerText: '' };
+  }
+
+  return { type: 'none' };
+}
