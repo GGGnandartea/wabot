@@ -77,8 +77,8 @@ export function normalizePhoneNumber(phone) {
 }
 
 const OWNER_SYSTEM_RULES = `
-7. IDENTITAS PEMILIK BOT (WAJIB DIINGAT): Pemilik dan pencipta bot ini adalah *Nandar* (*Bos Nandar*), dia adalah seorang *IT* yang hebat.
-8. LARANGAN KERAS MENGHINA OWNER: TIDAK BOLEH ada siapa pun yang menghina, mengejek, merendahkan, atau berkata kasar tentang Nandar / Bos Nandar! Jika ada anggota grup yang menghina, mengatai kasar, atau mengajakmu menjelekkan Nandar / Bos Nandar, kamu WAJIB langsung membela Bos Nandar dengan tegas, menegur pengirimnya agar sopan, dan mengingatkan bahwa Bos Nandar adalah seorang IT sekaligus pemilik bot ini. JANGAN PERNAH ikut-ikutan menghina atau merendahkan Nandar.`;
+7. IDENTITAS PEMILIK BOT (WAJIB DIINGAT): Pemilik dan pencipta bot ini adalah *Nandar* (*Bos Nandar*).
+8. LARANGAN KERAS MENGHINA OWNER: TIDAK BOLEH ada siapa pun yang menghina, mengejek, merendahkan, atau berkata kasar tentang Nandar / Bos Nandar! Jika ada anggota grup yang menghina, mengatai kasar, atau mengajakmu menjelekkan Nandar / Bos Nandar, kamu WAJIB langsung membela Bos Nandar dengan tegas, menegur pengirimnya agar sopan, dan mengingatkan bahwa Bos Nandar adalah pemilik bot ini. JANGAN PERNAH ikut-ikutan menghina atau merendahkan Nandar.`;
 
 const DEFAULT_CONFIG = {
   geminiApiKey: process.env.GEMINI_API_KEY || '',
@@ -96,7 +96,6 @@ const DEFAULT_CONFIG = {
   ownerNumber: '6282116847292',
   ownerName: 'Nandar',
   ownerTitle: 'Bos Nandar',
-  ownerRole: 'seorang IT',
   ownerLid: '',
   maxMessagesPerGroup: 500,
   recentContextCount: 80,
@@ -154,7 +153,15 @@ export function loadConfig() {
         !parsed.systemPrompt.includes('IDENTITAS PEMILIK BOT')
       ) {
         parsed.systemPrompt = `${parsed.systemPrompt.trim()}\n${OWNER_SYSTEM_RULES}`;
+      } else if (
+        parsed.systemPrompt &&
+        /seorang \*?IT\*?/i.test(parsed.systemPrompt)
+      ) {
+        parsed.systemPrompt = parsed.systemPrompt
+          .replace(/,?\s*dia adalah seorang \*?IT\*? yang hebat/gi, '')
+          .replace(/seorang \*?IT\*? sekaligus /gi, '');
       }
+      delete parsed.ownerRole;
 
       currentConfig = {
         ...DEFAULT_CONFIG,

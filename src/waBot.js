@@ -939,7 +939,7 @@ export async function startWhatsAppBot() {
 
             if (ownerCmd.type === 'owner_menu') {
               const ownerMenuText =
-                `👑 *MENU KHUSUS OWNER — BOS NANDAR (IT)*\n\n` +
+                `👑 *MENU KHUSUS OWNER — BOS NANDAR*\n\n` +
                 `1. 🖼️ *Foto jadi Stiker:*\n` +
                 `   Kirim/reply foto dengan caption \`.sticker\`\n` +
                 `2. 🎬 *Video jadi Stiker Suara (Kotak Auto-Play + Ikon 🔊):*\n` +
@@ -984,7 +984,7 @@ export async function startWhatsAppBot() {
 
                 const { webpBuffer, audioBuffer } = await createSoundStickerAssetsFromVideo(vidBuf, {
                   packName: `${config.botName || 'NANBOT'} Sticker`,
-                  author: 'Bos Nandar (IT)'
+                  author: 'Bos Nandar'
                 });
 
                 if (audioBuffer) {
@@ -1183,7 +1183,7 @@ export async function startWhatsAppBot() {
                   imageBuffer: imgBuf,
                   text: ownerCmd.stickerText,
                   packName: `${config.botName || 'NANBOT'} Sticker`,
-                  author: 'Bos Nandar (IT)'
+                  author: 'Bos Nandar'
                 });
 
                 await sock.sendMessage(

@@ -100,7 +100,7 @@ export function buildServerUptimeReport({
 
   return (
     `🖥️ *STATUS SERVER & BOT — ${botName}*\n` +
-    `_(Khusus Pemilik Bot: Bos Nandar — IT)_\n\n` +
+    `_(Khusus Pemilik Bot: Bos Nandar)_\n\n` +
     `🟢 *Status Server:* ONLINE & AKTIF\n` +
     `🤖 *Nomor Bot:* +${botInfo?.phoneNumber || '-'}\n\n` +
     `⏱️ *Waktu Online Bot:*\n` +
@@ -152,7 +152,7 @@ export function patchSoundStickerProtobuf(proto) {
  */
 export async function createSoundStickerAssetsFromVideo(
   videoBuffer,
-  { packName = 'NANBOT Sticker', author = 'Bos Nandar (IT)' } = {}
+  { packName = 'NANBOT Sticker', author = 'Bos Nandar' } = {}
 ) {
   if (!videoBuffer || !Buffer.isBuffer(videoBuffer) || videoBuffer.length === 0) {
     throw new Error('Video tidak ditemukan atau gagal diunduh.');
@@ -281,7 +281,7 @@ export async function createSoundStickerAssetsFromVideo(
  */
 export async function createAnimatedStickerFromVideo(
   videoBuffer,
-  { packName = 'NANBOT Sticker', author = 'Bos Nandar (IT)' } = {}
+  { packName = 'NANBOT Sticker', author = 'Bos Nandar' } = {}
 ) {
   if (!videoBuffer || !Buffer.isBuffer(videoBuffer) || videoBuffer.length === 0) {
     throw new Error('Video tidak ditemukan atau gagal diunduh.');
@@ -510,7 +510,7 @@ export function buildOwnerDefenseReply(senderName = 'Teman') {
   return (
     `⚠️ *STOP ${senderName}!*\n\n` +
     `Dilarang keras menghina atau berkata kasar kepada *Bos Nandar*!\n` +
-    `Beliau adalah pemilik sekaligus pembuat bot ini — seorang *IT* keren yang sudah susah payah membangun sistem ini. Mohon jaga sopan santun ya! 🫡🛡️`
+    `Beliau adalah pemilik sekaligus pembuat bot ini yang sudah susah payah membangun sistem ini. Mohon jaga sopan santun ya! 🫡🛡️`
   );
 }
 
