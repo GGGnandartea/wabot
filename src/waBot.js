@@ -64,6 +64,10 @@ import {
   markReminderTriggered,
   parseReminderCommand
 } from './reminderStore.js';
+import {
+  generateAIImage,
+  parseImageGenCommand
+} from './imageGenService.js';
 import { generateGroupAIReply } from './aiService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -542,10 +546,10 @@ function checkBotTrigger(text, contextInfo) {
     }
   }
 
-  // 4. Direct commands: .sticker / .stiker / .ptv / .stikersuara / .suara / .vn / .uptime / .menuowner / .cek
+  // 4. Direct commands: .sticker / .stiker / .ptv / .stikersuara / .suara / .vn / .uptime / .menuowner / .cek / .gambar
   const isDirectSpecialCmd =
     /^(?:[.!/])?(?:stik?ker|sticker|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(text.trim()) ||
-    /^[.!/](?:ptv|uptime|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek)\b/i.test(text.trim());
+    /^[.!/](?:ptv|uptime|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
 
   const triggered = isMentioned || isQuotingBot || Boolean(matchedPrefix) || isDirectSpecialCmd;
   if (!triggered) {
@@ -1211,6 +1215,65 @@ export async function startWhatsAppBot() {
                 );
                 continue;
               }
+            }
+          }
+
+          // ==========================================================
+          // A2. CHECK AI IMAGE GENERATION COMMAND (OPEN FOR ALL MEMBERS)
+          // ==========================================================
+          const imgGenCmd = parseImageGenCommand(text, question);
+          if (imgGenCmd.isImageGen) {
+            if (!imgGenCmd.prompt) {
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  text: `🎨 Halo ${senderName}! Sertakan deskripsi gambar yang ingin dibuat ya.\nContoh:\n• \`.gambar kucing pakai kacamata di pantai\`\n• \`ai buatkan gambar motor sport merah gaya cyberpunk\``
+                },
+                { quoted: msg }
+              );
+              continue;
+            }
+            try {
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  text: `🎨 Halo ${senderName}! Sedang membuatkan gambar AI: _"${imgGenCmd.prompt}"_ ... Tunggu sebentar ya! ⏳`
+                },
+                { quoted: msg }
+              );
+
+              const imgResult = await generateAIImage(imgGenCmd.prompt);
+              const captionText =
+                `🎨 *Gambar AI Selesai!*\n` +
+                `📝 Prompt: _${imgGenCmd.prompt}_\n` +
+                `🤖 Oleh: ${config.botName || 'NANBOT'} (${imgResult.provider})`;
+
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  image: imgResult.buffer,
+                  mimetype: imgResult.mimeType || 'image/png',
+                  caption: captionText
+                },
+                { quoted: msg }
+              );
+
+              addActivityLog(
+                'reply',
+                `🎨 Gambar AI dibuat untuk ${senderName} (${groupName})`,
+                `${imgGenCmd.prompt} [${imgResult.provider}: ${imgResult.model}]`
+              );
+              emitStatusUpdate();
+              continue;
+            } catch (imgErr) {
+              console.error('[WABot] Gagal generate gambar AI:', imgErr.message);
+              await sock.sendMessage(
+                remoteJid,
+                { text: `⚠️ Maaf ${senderName}, gagal membuat gambar AI saat ini: ${imgErr.message}` },
+                { quoted: msg }
+              );
+              addActivityLog('error', 'Gagal Generate Gambar AI', imgErr.message);
+              continue;
             }
           }
 
