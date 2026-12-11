@@ -166,7 +166,7 @@ export async function createSoundStickerAssetsFromVideo(
   try {
     fs.writeFileSync(tmpIn, videoBuffer);
 
-    // 1. Extract Ogg Opus audio track (max 10s to match WhatsApp animated sound sticker limit)
+    // 1. Extract Ogg Opus audio track (up to 30s for WhatsApp animated sound sticker)
     let audioBuffer = null;
     try {
       await execFileAsync(
@@ -176,12 +176,12 @@ export async function createSoundStickerAssetsFromVideo(
           '-i',
           tmpIn,
           '-t',
-          '10',
+          '30',
           '-vn',
           '-c:a',
           'libopus',
           '-b:a',
-          '48k',
+          '32k',
           '-vbr',
           'on',
           '-compression_level',
@@ -192,7 +192,7 @@ export async function createSoundStickerAssetsFromVideo(
           '1',
           tmpOgg
         ],
-        { timeout: 45000 }
+        { timeout: 60000 }
       );
       if (fs.existsSync(tmpOgg)) {
         const buf = fs.readFileSync(tmpOgg);
@@ -203,8 +203,8 @@ export async function createSoundStickerAssetsFromVideo(
       audioBuffer = null;
     }
 
-    // 2. Encode animated WebP (max 10s, adaptive quality/fps/scale to keep <= 900 KB without cutting duration)
-    const runWebp = async (fps, quality, scaleSize, duration = 10) => {
+    // 2. Encode animated WebP (up to 30s, adaptive quality/fps/scale to keep <= 920 KB without cutting duration)
+    const runWebp = async (fps, quality, scaleSize, duration = 30) => {
       await execFileAsync(
         'ffmpeg',
         [
@@ -232,17 +232,21 @@ export async function createSoundStickerAssetsFromVideo(
           '0',
           tmpWebp
         ],
-        { timeout: 75000 }
+        { timeout: 120000 }
       );
       return fs.existsSync(tmpWebp) ? fs.readFileSync(tmpWebp) : null;
     };
 
-    let webpBuf = await runWebp(12, 45, 512, 10);
-    if (webpBuf && webpBuf.length > 900 * 1024) {
-      webpBuf = await runWebp(10, 30, 384, 10);
+    const maxBytes = 920 * 1024;
+    let webpBuf = await runWebp(12, 45, 512, 30);
+    if (webpBuf && webpBuf.length > maxBytes) {
+      webpBuf = await runWebp(8, 30, 384, 30);
     }
-    if (webpBuf && webpBuf.length > 900 * 1024) {
-      webpBuf = await runWebp(8, 22, 320, 10);
+    if (webpBuf && webpBuf.length > maxBytes) {
+      webpBuf = await runWebp(6, 20, 320, 30);
+    }
+    if (webpBuf && webpBuf.length > maxBytes) {
+      webpBuf = await runWebp(4, 15, 256, 30);
     }
     if (!webpBuf || webpBuf.length === 0) {
       throw new Error('Gagal membuat stiker animasi WebP dari video.');
