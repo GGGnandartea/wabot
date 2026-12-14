@@ -1127,11 +1127,10 @@ export async function startWhatsAppBot() {
 
                 let thumbBuf = null;
                 try {
-                  if (track.thumbnailUrl) {
-                    const thumbRes = await fetch(track.thumbnailUrl, { signal: AbortSignal.timeout(8000) });
-                    if (thumbRes.ok) {
-                      thumbBuf = Buffer.from(await thumbRes.arrayBuffer());
-                    }
+                  const jpgThumbUrl = `https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg`;
+                  const thumbRes = await fetch(jpgThumbUrl, { signal: AbortSignal.timeout(8000) });
+                  if (thumbRes.ok) {
+                    thumbBuf = Buffer.from(await thumbRes.arrayBuffer());
                   }
                 } catch {}
 
@@ -1139,27 +1138,25 @@ export async function startWhatsAppBot() {
                   `🎵 *${track.title}*\n` +
                   `👤 ${track.channel} • ⏱️ ${track.durationString}\n\n` +
                   `▶️ *Play Inside WhatsApp:*\n${playerUrl}\n\n` +
-                  `_Klik link/kartu di atas untuk langsung memutar lagu di dalam WA tanpa download!_`;
+                  `_Klik link di atas untuk langsung memutar lagu tanpa download!_`;
 
-                // Send clean, 100%-supported Rich Link Preview Player Card (Android, iOS & Desktop WA)
-                await sock.sendMessage(
-                  remoteJid,
-                  {
-                    text: bodyText,
-                    contextInfo: {
-                      externalAdReply: {
-                        title: track.title,
-                        body: `${track.channel} • ${track.durationString} • PLAYING INSIDE WHATSAPP`,
-                        mediaType: 1,
-                        renderLargerThumbnail: true,
-                        showAdAttribution: false,
-                        sourceUrl: playerUrl,
-                        ...(thumbBuf ? { thumbnail: thumbBuf } : {})
-                      }
-                    }
-                  },
-                  { quoted: msg }
-                );
+                if (thumbBuf && thumbBuf.length > 512) {
+                  await sock.sendMessage(
+                    remoteJid,
+                    {
+                      image: thumbBuf,
+                      mimetype: 'image/jpeg',
+                      caption: bodyText
+                    },
+                    { quoted: msg }
+                  );
+                } else {
+                  await sock.sendMessage(
+                    remoteJid,
+                    { text: bodyText },
+                    { quoted: msg }
+                  );
+                }
 
                 addActivityLog(
                   'reply',
