@@ -188,35 +188,39 @@ export function getConfig() {
   return currentConfig;
 }
 
-export function saveConfig(newValues) {
+export function saveConfig(newValues = {}) {
+  const cleanedValues = Object.fromEntries(
+    Object.entries(newValues).filter(([, value]) => value !== undefined)
+  );
+
   currentConfig = {
     ...currentConfig,
-    ...newValues,
-    geminiModel: normalizeGeminiModel(newValues.geminiModel ?? currentConfig.geminiModel),
-    ownerNumber: normalizePhoneNumber(newValues.ownerNumber ?? currentConfig.ownerNumber ?? '6282116847292'),
+    ...cleanedValues,
+    geminiModel: normalizeGeminiModel(cleanedValues.geminiModel ?? currentConfig.geminiModel),
+    ownerNumber: normalizePhoneNumber(cleanedValues.ownerNumber ?? currentConfig.ownerNumber ?? '6282116847292'),
     autoFallbackGemini:
-      newValues.autoFallbackGemini !== undefined
-        ? Boolean(newValues.autoFallbackGemini)
+      cleanedValues.autoFallbackGemini !== undefined
+        ? Boolean(cleanedValues.autoFallbackGemini)
         : currentConfig.autoFallbackGemini,
     backupAiEnabled:
-      newValues.backupAiEnabled !== undefined
-        ? Boolean(newValues.backupAiEnabled)
+      cleanedValues.backupAiEnabled !== undefined
+        ? Boolean(cleanedValues.backupAiEnabled)
         : currentConfig.backupAiEnabled,
     googleDriveEnabled:
-      newValues.googleDriveEnabled !== undefined
-        ? Boolean(newValues.googleDriveEnabled)
+      cleanedValues.googleDriveEnabled !== undefined
+        ? Boolean(cleanedValues.googleDriveEnabled)
         : currentConfig.googleDriveEnabled,
     maxMessagesPerGroup: Math.max(
       50,
-      Math.min(5000, Number(newValues.maxMessagesPerGroup ?? currentConfig.maxMessagesPerGroup) || 500)
+      Math.min(5000, Number(cleanedValues.maxMessagesPerGroup ?? currentConfig.maxMessagesPerGroup) || 500)
     ),
     recentContextCount: Math.max(
       10,
-      Math.min(300, Number(newValues.recentContextCount ?? currentConfig.recentContextCount) || 80)
+      Math.min(300, Number(cleanedValues.recentContextCount ?? currentConfig.recentContextCount) || 80)
     ),
     searchMatchLimit: Math.max(
       10,
-      Math.min(100, Number(newValues.searchMatchLimit ?? currentConfig.searchMatchLimit) || 40)
+      Math.min(100, Number(cleanedValues.searchMatchLimit ?? currentConfig.searchMatchLimit) || 40)
     )
   };
 
