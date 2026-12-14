@@ -548,10 +548,10 @@ function checkBotTrigger(text, contextInfo) {
     }
   }
 
-  // 4. Direct commands: .sticker / .stiker / .ptv / .stikersuara / .suara / .vn / .uptime / .speedtest / .menuowner / .cek / .gambar
+  // 4. Direct commands: .menu / .sticker / .stiker / .ptv / .stikersuara / .suara / .vn / .uptime / .speedtest / .menuowner / .cek / .gambar
   const isDirectSpecialCmd =
     /^(?:[.!/])?(?:stik?ker|sticker|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(text.trim()) ||
-    /^[.!/](?:ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
+    /^[.!/](?:menu|help|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
 
   const triggered = isMentioned || isQuotingBot || Boolean(matchedPrefix) || isDirectSpecialCmd;
   if (!triggered) {
@@ -869,6 +869,47 @@ export async function startWhatsAppBot() {
             await sock.sendPresenceUpdate('composing', remoteJid);
           } catch {
             // Ignore presence error
+          }
+
+          // ==========================================================
+          // A0. PUBLIC .menu / .help COMMAND (OPEN FOR EVERYONE)
+          // ==========================================================
+          if (/^[.!/]?(?:menu|help)\b$/i.test(text.trim()) || /^[.!/]?(?:menu|help)\b$/i.test(question.trim())) {
+            const botLabel = config.botName || 'NANBOT';
+            const publicMenuText =
+              `🤖 *DAFTAR MENU & PERINTAH — ${botLabel}*\n` +
+              `Halo *${senderName}*! Berikut semua fitur yang tersedia:\n\n` +
+              `💬 *1. Tanya AI & Cari Obrolan Grup*\n` +
+              `   • \`ai <pertanyaan>\` atau tag/reply pesan bot\n` +
+              `   • Contoh: \`ai tadi siapa yang bahas futsal?\`\n\n` +
+              `🎨 *2. Buat Gambar AI Otomatis*\n` +
+              `   • \`.gambar <deskripsi>\`\n` +
+              `   • \`ai buatkan gambar <deskripsi>\`\n` +
+              `   • Contoh: \`.gambar kucing oren pakai kacamata di pantai\`\n\n` +
+              `⏰ *3. Jadwal Pengingat Otomatis (WIB)*\n` +
+              `   • \`ai ingetin besok jam 10 pergi beli makan\`\n` +
+              `   • \`ai ingetin 15 menit lagi angkat jemuran\`\n` +
+              `   • \`ai ingetin setiap hari jam 07.00 sarapan\`\n` +
+              `   • \`ai list pengingat\` | \`ai hapus pengingat #ID\`\n\n` +
+              `📌 *4. Simpan Catatan & File Permanen (Google Drive)*\n` +
+              `   • Kirim/reply file (.pdf/.docx/.xlsx/foto) + \`ai tolong save judulnya ...\`\n` +
+              `   • Minta kirim ulang: \`ai kirim <nama file/catatan>\`\n` +
+              `   • \`ai list catatan\` | \`ai hapus catatan #ID\`\n\n` +
+              `🌐 *5. Info Real-Time (Cuaca, Berita, Kurs, Wiki)*\n` +
+              `   • \`ai cuaca di Bandung hari ini gimana?\`\n` +
+              `   • \`ai berita terbaru hari ini\` | \`ai kurs dollar hari ini\`\n\n` +
+              `👑 *6. Menu Khusus Owner (Bos Nandar Only)*\n` +
+              `   • \`.sticker\` — Foto jadi stiker / Video jadi stiker suara (maks 30 dtk)\n` +
+              `   • \`.ptv\` — Video jadi Video Note bulat bersuara\n` +
+              `   • \`.vn\` / \`.suara\` — Video jadi Voice Note\n` +
+              `   • \`.uptime\` — Cek status, lama online & OS server\n` +
+              `   • \`.speedtest\` — Cek kecepatan internet server (Ookla)\n\n` +
+              `💡 _Ketik \`.menu\` kapan saja untuk menampilkan daftar ini lagi._`;
+
+            await sock.sendMessage(remoteJid, { text: publicMenuText }, { quoted: msg });
+            addActivityLog('reply', `📋 Menampilkan .menu untuk ${senderName} (${groupName})`, '');
+            emitStatusUpdate();
+            continue;
           }
 
           // ==========================================================
