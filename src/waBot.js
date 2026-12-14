@@ -569,7 +569,7 @@ function checkBotTrigger(text, contextInfo) {
   // 4. Direct commands: .menu / .play / .brat / .qc / .rangkum / .crypto / .emas / .edit / .ytmp3 / .tt / .ig / .sticker / .ptv / .uptime / .speedtest / .gambar
   const isDirectSpecialCmd =
     /^(?:[.!/])?(?:stik?ker|sticker|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(text.trim()) ||
-    /^[.!/](?:menu|help|play|playvn|lagu|musik|song|brat|bratgreen|brathijau|brat2|qc|rangkum|summary|crypto|koin|coin|emas|gold|edit|editfoto|editgambar|ubahfoto|gantifoto|ytmp3|ytmusic|ytaudio|tt|tiktok|ttdl|ig|igdl|instagram|reels|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
+    /^[.!/](?:menu|help|play|playvn|playmp3|lagu|musik|song|brat|bratgreen|brathijau|brat2|qc|rangkum|summary|crypto|koin|coin|emas|gold|edit|editfoto|editgambar|ubahfoto|gantifoto|ytmp3|ytmusic|ytaudio|tt|tiktok|ttdl|ig|igdl|instagram|reels|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
 
   const triggered = isMentioned || isQuotingBot || Boolean(matchedPrefix) || isDirectSpecialCmd;
   if (!triggered) {
@@ -918,8 +918,8 @@ export async function startWhatsAppBot() {
               `   • Kirim/reply foto + \`ai jelaskan/baca foto ini\` (AI Vision 👁️)\n` +
               `   • \`.rangkum\` — Rangkum otomatis obrolan terbaru di grup\n\n` +
               `📥 *2. Musik & Downloader Media Sosial*\n` +
-              `   • \`.play <judul lagu>\` atau \`ai putar lagu <judul>\` — Cari & putar lagu langsung di WA 🎵\n` +
-              `   • \`.playvn <judul lagu>\` — Cari & kirim lagu sebagai Voice Note\n` +
+              `   • \`.play <judul lagu>\` atau \`ai putar lagu <judul>\` — Kartu Music Player (Playing Inside WA) 🎵\n` +
+              `   • \`.playmp3 <judul>\` / \`.playvn <judul>\` — Kirim lagu sebagai MP3 / Voice Note\n` +
               `   • \`.tt <link TikTok>\` — Download video TikTok tanpa watermark\n` +
               `   • \`.ig <link IG/Reels>\` — Download video/Reels Instagram\n` +
               `   • \`.ytmp3 <link YouTube>\` — Download lagu/audio MP3 YouTube\n\n` +
@@ -1126,47 +1126,63 @@ export async function startWhatsAppBot() {
               );
 
               const musicRes = await searchAndDownloadYouTubeMusic(playCmd.query, {
-                asVoiceNote: playCmd.asVoiceNote
+                mode: playCmd.mode
               });
 
-              const infoCaption =
-                `🎵 *${musicRes.title}*\n` +
-                `👤 Channel: ${musicRes.channel}\n` +
-                `⏱️ Durasi: ${musicRes.durationString}\n` +
-                `🔗 ${musicRes.videoUrl}\n\n` +
-                `_Tinggal klik ▶️ Play pada audio di bawah ini ya!_`;
-
-              if (musicRes.thumbBuffer) {
+              if (musicRes.mediaType === 'video') {
+                const videoCaption =
+                  `🎵 *${musicRes.title}*\n` +
+                  `👤 ${musicRes.channel} • ⏱️ ${musicRes.durationString}\n` +
+                  `🔗 ${musicRes.videoUrl}`;
                 await sock.sendMessage(
                   remoteJid,
                   {
-                    image: musicRes.thumbBuffer,
-                    caption: infoCaption
+                    video: musicRes.buffer,
+                    mimetype: 'video/mp4',
+                    caption: videoCaption
                   },
                   { quoted: msg }
                 );
               } else {
+                const infoCaption =
+                  `🎵 *${musicRes.title}*\n` +
+                  `👤 Channel: ${musicRes.channel}\n` +
+                  `⏱️ Durasi: ${musicRes.durationString}\n` +
+                  `🔗 ${musicRes.videoUrl}\n\n` +
+                  `_Tinggal klik ▶️ Play pada audio di bawah ini ya!_`;
+
+                if (musicRes.thumbBuffer) {
+                  await sock.sendMessage(
+                    remoteJid,
+                    {
+                      image: musicRes.thumbBuffer,
+                      caption: infoCaption
+                    },
+                    { quoted: msg }
+                  );
+                } else {
+                  await sock.sendMessage(
+                    remoteJid,
+                    { text: infoCaption },
+                    { quoted: msg }
+                  );
+                }
+
                 await sock.sendMessage(
                   remoteJid,
-                  { text: infoCaption },
+                  {
+                    audio: musicRes.buffer,
+                    mimetype: musicRes.mimeType,
+                    fileName: musicRes.fileName,
+                    ptt: musicRes.ptt
+                  },
                   { quoted: msg }
                 );
               }
 
-              await sock.sendMessage(
-                remoteJid,
-                {
-                  audio: musicRes.buffer,
-                  mimetype: musicRes.mimeType,
-                  fileName: musicRes.fileName,
-                  ptt: musicRes.ptt
-                },
-                { quoted: msg }
-              );
-
               addActivityLog(
                 'reply',
-                `🎵 .play${playCmd.asVoiceNote ? 'vn' : ''} dikirim ke ${senderName} (${groupName})`,
+                `🎵 .play (${playCmd.mode}) dikirim ke ${senderName} (${groupName})`,
                 `${musicRes.title} (${musicRes.durationString})`
               );
               emitStatusUpdate();
