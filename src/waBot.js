@@ -1125,39 +1125,47 @@ export async function startWhatsAppBot() {
                 ).replace(/\/+$/, '');
                 const playerUrl = `${baseUrl}/v/${track.videoId}`;
 
-                let headerImageMedia = null;
+                let thumbBuf = null;
                 try {
                   if (track.thumbnailUrl) {
                     const thumbRes = await fetch(track.thumbnailUrl, { signal: AbortSignal.timeout(8000) });
                     if (thumbRes.ok) {
-                      const thumbBuf = Buffer.from(await thumbRes.arrayBuffer());
-                      headerImageMedia = await prepareWAMessageMedia(
-                        { image: thumbBuf },
-                        { upload: sock.waUploadToServer }
-                      );
+                      thumbBuf = Buffer.from(await thumbRes.arrayBuffer());
                     }
                   }
                 } catch {}
 
                 const bodyText =
                   `🎵 *${track.title}*\n` +
-                  `👤 ${track.channel}\n` +
-                  `⏱️ Durasi: ${track.durationString}\n\n` +
-                  `Klik tombol di bawah untuk langsung memutar di dalam WhatsApp tanpa download!\n` +
-                  `🔗 ${playerUrl}`;
+                  `👤 ${track.channel} • ⏱️ ${track.durationString}\n\n` +
+                  `▶️ *Play Inside WhatsApp:*\n${playerUrl}\n\n` +
+                  `_Klik link/kartu di atas untuk langsung memutar lagu di dalam WA tanpa download!_`;
 
+                // 1. Always send guaranteed Rich Link Preview Card (works on 100% of Android, iOS & Desktop WA)
+                await sock.sendMessage(
+                  remoteJid,
+                  {
+                    text: bodyText,
+                    contextInfo: {
+                      externalAdReply: {
+                        title: track.title,
+                        body: `${track.channel} • ${track.durationString} • PLAYING INSIDE WHATSAPP`,
+                        mediaType: 1,
+                        renderLargerThumbnail: true,
+                        showAdAttribution: false,
+                        sourceUrl: playerUrl,
+                        ...(thumbBuf ? { thumbnail: thumbBuf } : {})
+                      }
+                    }
+                  },
+                  { quoted: msg }
+                );
+
+                // 2. Also attempt native open_webview button (without viewOnceMessage wrapper)
                 try {
                   const interactiveMessage = proto.Message.InteractiveMessage.create({
-                    header: proto.Message.InteractiveMessage.Header.create({
-                      title: 'NOW PLAYING',
-                      subtitle: track.channel,
-                      hasMediaAttachment: Boolean(headerImageMedia?.imageMessage),
-                      ...(headerImageMedia?.imageMessage
-                        ? { imageMessage: headerImageMedia.imageMessage }
-                        : {})
-                    }),
                     body: proto.Message.InteractiveMessage.Body.create({
-                      text: bodyText
+                      text: `🎧 *${track.title}* — ${track.channel}`
                     }),
                     footer: proto.Message.InteractiveMessage.Footer.create({
                       text: 'PLAYING INSIDE WHATSAPP'
@@ -1181,53 +1189,43 @@ export async function startWhatsAppBot() {
 
                   const waMsg = generateWAMessageFromContent(
                     remoteJid,
-                    {
-                      viewOnceMessage: {
-                        message: {
-                          messageContextInfo: {
-                            deviceListMetadata: {},
-                            deviceListMetadataVersion: 2
-                          },
-                          interactiveMessage
-                        }
-                      }
-                    },
+                    { interactiveMessage },
                     { quoted: msg, userJid: sock.user?.id }
                   );
 
+                  const additionalNodes = [
+                    {
+                      tag: 'biz',
+                      attrs: {},
+                      content: [
+                        {
+                          tag: 'interactive',
+                          attrs: { type: 'native_flow', v: '1' },
+                          content: [
+                            {
+                              tag: 'native_flow',
+                              attrs: { name: 'open_webview' }
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ];
+                  if (!isGroup) {
+                    additionalNodes.push({ tag: 'bot', attrs: { biz_bot: '1' } });
+                  }
+
                   await sock.relayMessage(remoteJid, waMsg.message, {
                     messageId: waMsg.key.id,
-                    additionalNodes: [
-                      {
-                        tag: 'biz',
-                        attrs: {},
-                        content: [
-                          {
-                            tag: 'interactive',
-                            attrs: { type: 'native_flow', v: '1' },
-                            content: [
-                              {
-                                tag: 'native_flow',
-                                attrs: { name: 'open_webview' }
-                              }
-                            ]
-                          }
-                        ]
-                      }
-                    ]
+                    additionalNodes
                   });
                 } catch (interactiveErr) {
-                  console.warn('[WABot] Fallback .play web link:', interactiveErr.message);
-                  await sock.sendMessage(
-                    remoteJid,
-                    { text: bodyText },
-                    { quoted: msg }
-                  );
+                  console.warn('[WABot] open_webview optional skip:', interactiveErr.message);
                 }
 
                 addActivityLog(
                   'reply',
-                  `🎵 .play (WebView) dikirim ke ${senderName} (${groupName})`,
+                  `🎵 .play (Web Player) dikirim ke ${senderName} (${groupName})`,
                   `${track.title} -> ${playerUrl}`
                 );
                 emitStatusUpdate();
