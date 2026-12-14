@@ -335,28 +335,49 @@ export async function searchAndDownloadYouTubeMusic(query, { mode = 'card', asVo
     : Promise.resolve(null);
 
   try {
-    const audioFormat = effectiveMode === 'vn' ? 'opus' : 'mp3';
-    const dlArgs = [
-      '--no-playlist',
-      '-x',
-      '--audio-format',
-      audioFormat,
-      '--audio-quality',
-      effectiveMode === 'vn' ? '64K' : '128K',
-      '--max-filesize',
-      '22M',
-      '--no-warnings',
-      '-o',
-      outTpl,
-      videoUrl
-    ];
+    let dlArgs;
+    if (effectiveMode === 'card') {
+      // Fast path: download native M4A/AAC directly without yt-dlp transcoding
+      dlArgs = [
+        '--no-playlist',
+        '-f',
+        'bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio',
+        '--max-filesize',
+        '22M',
+        '--no-warnings',
+        '-o',
+        outTpl,
+        videoUrl
+      ];
+    } else {
+      const audioFormat = effectiveMode === 'vn' ? 'opus' : 'mp3';
+      dlArgs = [
+        '--no-playlist',
+        '-x',
+        '--audio-format',
+        audioFormat,
+        '--audio-quality',
+        effectiveMode === 'vn' ? '64K' : '128K',
+        '--max-filesize',
+        '22M',
+        '--no-warnings',
+        '-o',
+        outTpl,
+        videoUrl
+      ];
+    }
 
     const [, thumbBuffer] = await Promise.all([
       execFileAsync('yt-dlp', dlArgs, { timeout: 120000 }),
       thumbPromise
     ]);
 
-    const preferredExts = effectiveMode === 'vn' ? ['.opus', '.ogg', '.mp3', '.m4a'] : ['.mp3', '.m4a', '.opus'];
+    const preferredExts =
+      effectiveMode === 'card'
+        ? ['.m4a', '.mp4', '.webm', '.opus', '.mp3']
+        : effectiveMode === 'vn'
+        ? ['.opus', '.ogg', '.mp3', '.m4a']
+        : ['.mp3', '.m4a', '.opus'];
     const audioFile = findOutputFile(tmpDir, prefix, preferredExts);
     if (!audioFile) {
       throw new Error('Audio tidak berhasil diunduh (mungkin ukuran terlalu besar atau video dibatasi).');
@@ -374,41 +395,42 @@ export async function searchAndDownloadYouTubeMusic(query, { mode = 'card', asVo
       const outMp4Path = path.join(tmpDir, `${prefix}-player.mp4`);
       fs.writeFileSync(cardPngPath, cardPngBuf);
 
-      await execFileAsync(
-        'ffmpeg',
-        [
-          '-y',
-          '-loop',
-          '1',
-          '-framerate',
-          '2',
-          '-i',
-          cardPngPath,
-          '-i',
-          audioFile,
-          '-c:v',
-          'libx264',
-          '-tune',
-          'stillimage',
-          '-preset',
-          'ultrafast',
-          '-crf',
-          '26',
-          '-r',
-          '2',
-          '-c:a',
-          'aac',
-          '-b:a',
-          '128k',
-          '-pix_fmt',
-          'yuv420p',
-          '-movflags',
-          '+faststart',
-          '-shortest',
-          outMp4Path
-        ],
-        { timeout: 120000 }
-      );
+      const isNativeAac = /\.(m4a|mp4|aac)$/i.test(audioFile);
+      const ffmpegArgs = [
+        '-y',
+        '-loop',
+        '1',
+        '-framerate',
+        '1',
+        '-i',
+        cardPngPath,
+        '-i',
+        audioFile,
+        '-map',
+        '0:v:0',
+        '-map',
+        '1:a:0',
+        '-c:v',
+        'libx264',
+        '-tune',
+        'stillimage',
+        '-preset',
+        'ultrafast',
+        '-crf',
+        '28',
+        '-r',
+        '1',
+        ...(isNativeAac ? ['-c:a', 'copy'] : ['-c:a', 'aac', '-b:a', '128k']),
+        '-pix_fmt',
+        'yuv420p',
+        '-movflags',
+        '+faststart',
+        ...(durationSec > 0 ? ['-t', String(durationSec + 1)] : []),
+        '-shortest',
+        outMp4Path
+      ];
+
+      await execFileAsync('ffmpeg', ffmpegArgs, { timeout: 120000 });
 
       const mp4Buffer = fs.readFileSync(outMp4Path);
       if (mp4Buffer.length > MAX_DOWNLOAD_BYTES) {
