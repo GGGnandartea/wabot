@@ -39,7 +39,9 @@ import {
 } from './driveService.js';
 import {
   createWhatsAppSticker,
-  parseStickerCommand
+  createBratSticker,
+  parseStickerCommand,
+  parseBratCommand
 } from './stickerService.js';
 import {
   OWNER_ONLY_DENIAL_TEXT,
@@ -548,10 +550,10 @@ function checkBotTrigger(text, contextInfo) {
     }
   }
 
-  // 4. Direct commands: .menu / .sticker / .stiker / .ptv / .stikersuara / .suara / .vn / .uptime / .speedtest / .menuowner / .cek / .gambar
+  // 4. Direct commands: .menu / .brat / .sticker / .stiker / .ptv / .stikersuara / .suara / .vn / .uptime / .speedtest / .menuowner / .cek / .gambar
   const isDirectSpecialCmd =
     /^(?:[.!/])?(?:stik?ker|sticker|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(text.trim()) ||
-    /^[.!/](?:menu|help|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
+    /^[.!/](?:menu|help|brat|bratgreen|brathijau|brat2|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
 
   const triggered = isMentioned || isQuotingBot || Boolean(matchedPrefix) || isDirectSpecialCmd;
   if (!triggered) {
@@ -882,10 +884,10 @@ export async function startWhatsAppBot() {
               `💬 *1. Tanya AI & Cari Obrolan Grup*\n` +
               `   • \`ai <pertanyaan>\` atau tag/reply pesan bot\n` +
               `   • Contoh: \`ai tadi siapa yang bahas futsal?\`\n\n` +
-              `🎨 *2. Buat Gambar AI Otomatis*\n` +
-              `   • \`.gambar <deskripsi>\`\n` +
-              `   • \`ai buatkan gambar <deskripsi>\`\n` +
-              `   • Contoh: \`.gambar kucing oren pakai kacamata di pantai\`\n\n` +
+              `🎨 *2. Buat Gambar AI & Stiker Brat*\n` +
+              `   • \`.gambar <deskripsi>\` atau \`ai buatkan gambar <deskripsi>\`\n` +
+              `   • \`.brat <kata-kata>\` — Stiker teks gaya Brat (putih)\n` +
+              `   • \`.bratgreen <kata-kata>\` — Stiker teks gaya Brat (hijau neon)\n\n` +
               `⏰ *3. Jadwal Pengingat Otomatis (WIB)*\n` +
               `   • \`ai ingetin besok jam 10 pergi beli makan\`\n` +
               `   • \`ai ingetin 15 menit lagi angkat jemuran\`\n` +
@@ -910,6 +912,51 @@ export async function startWhatsAppBot() {
             addActivityLog('reply', `📋 Menampilkan .menu untuk ${senderName} (${groupName})`, '');
             emitStatusUpdate();
             continue;
+          }
+
+          // ==========================================================
+          // A1. PUBLIC .brat / .bratgreen STICKER COMMAND (OPEN FOR EVERYONE)
+          // ==========================================================
+          const bratCmd = parseBratCommand(text, question);
+          if (bratCmd.isBrat) {
+            const targetBratText = bratCmd.text || quotedText;
+            if (!targetBratText) {
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  text: `🟩 Halo ${senderName}! Ketik kata-katanya setelah \`.brat\` ya.\nContoh:\n• \`.brat lagi sibuk bos jangan ganggu\`\n• \`.bratgreen otw tapi boong\``
+                },
+                { quoted: msg }
+              );
+              continue;
+            }
+            try {
+              const bratBuf = await createBratSticker({
+                text: targetBratText,
+                variant: bratCmd.variant,
+                packName: `${config.botName || 'NANBOT'} Brat`,
+                author: 'Bos Nandar'
+              });
+              await sock.sendMessage(
+                remoteJid,
+                { sticker: bratBuf },
+                { quoted: msg }
+              );
+              addActivityLog(
+                'reply',
+                `🟩 Stiker Brat (${bratCmd.variant}) dibuat untuk ${senderName} (${groupName})`,
+                targetBratText.slice(0, 80)
+              );
+              emitStatusUpdate();
+              continue;
+            } catch (bratErr) {
+              await sock.sendMessage(
+                remoteJid,
+                { text: `⚠️ Maaf ${senderName}, gagal membuat stiker brat: ${bratErr.message}` },
+                { quoted: msg }
+              );
+              continue;
+            }
           }
 
           // ==========================================================

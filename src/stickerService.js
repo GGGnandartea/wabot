@@ -223,3 +223,126 @@ export function parseStickerCommand(rawText = '', hasImage = false) {
   return { isSticker: false, stickerText: '' };
 }
 
+/**
+ * Generates an authentic Brat-style 512x512 WhatsApp WebP sticker
+ * (lowercase clean sans-serif, tight tracking, soft characteristic blur, white or neon green #8ACE00 bg)
+ */
+export async function createBratSticker({
+  text = '',
+  variant = 'white', // 'white' | 'green'
+  packName = 'NANBOT Brat',
+  author = 'Bos Nandar'
+}) {
+  const cleanText = String(text || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase()
+    .slice(0, 160);
+
+  if (!cleanText) {
+    throw new Error('Kata-kata untuk stiker brat tidak boleh kosong.');
+  }
+
+  const bgColor = variant === 'green' ? '#8ACE00' : '#FFFFFF';
+  const len = cleanText.length;
+
+  let fontSize = 86;
+  let maxCharsPerLine = 9;
+  let maxLines = 5;
+
+  if (len <= 10) {
+    fontSize = 112;
+    maxCharsPerLine = 7;
+    maxLines = 3;
+  } else if (len <= 24) {
+    fontSize = 84;
+    maxCharsPerLine = 10;
+    maxLines = 4;
+  } else if (len <= 48) {
+    fontSize = 68;
+    maxCharsPerLine = 13;
+    maxLines = 6;
+  } else if (len <= 90) {
+    fontSize = 54;
+    maxCharsPerLine = 16;
+    maxLines = 8;
+  } else {
+    fontSize = 44;
+    maxCharsPerLine = 20;
+    maxLines = 10;
+  }
+
+  const lines = wrapTextLines(cleanText, maxCharsPerLine, maxLines);
+  const lineHeight = Math.round(fontSize * 1.15);
+  const totalHeight = lines.length * lineHeight;
+  const startY = Math.max(
+    fontSize + 18,
+    Math.round((512 - totalHeight) / 2 + fontSize * 0.82)
+  );
+
+  // Use textLength on multi-word non-final lines for that iconic justified Brat look
+  const paddingX = 28;
+  const contentWidth = 512 - paddingX * 2;
+
+  const textElements = lines
+    .map((line, i) => {
+      const y = startY + i * lineHeight;
+      const isJustified = lines.length > 1 && i < lines.length - 1 && line.includes(' ') && line.length >= 6;
+      const justifyAttr = isJustified
+        ? ` textLength="${contentWidth}" lengthAdjust="spacing"`
+        : '';
+      const anchor = lines.length === 1 ? 'middle' : 'start';
+      const x = lines.length === 1 ? 256 : paddingX;
+      return `<text x="${x}" y="${y}" font-family="Arial Narrow, Arial, Liberation Sans, DejaVu Sans, sans-serif" font-size="${fontSize}" font-weight="500" letter-spacing="-1.5" text-anchor="${anchor}" fill="#000000"${justifyAttr}>${escapeXml(line)}</text>`;
+    })
+    .join('\n');
+
+  const svg = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+      <rect x="0" y="0" width="512" height="512" fill="${bgColor}"/>
+      ${textElements}
+    </svg>`
+  );
+
+  // Subtle blur gives the iconic low-res Brat album cover aesthetic
+  const webpBuffer = await sharp(svg)
+    .resize(512, 512)
+    .blur(1.3)
+    .webp({ quality: 90 })
+    .toBuffer();
+
+  return addStickerExif(webpBuffer, packName, author);
+}
+
+/**
+ * Parses `.brat <kata-kata>` or `.bratgreen <kata-kata>` commands
+ */
+export function parseBratCommand(rawText = '', cleanedQuestion = '') {
+  const raw = String(rawText || '').trim();
+  const q = String(cleanedQuestion || raw).trim();
+
+  const greenMatch =
+    raw.match(/^[.!/]?(?:bratgreen|brathijau|brat2)\b[\s:,-]*([\s\S]*)$/i) ||
+    q.match(/^[.!/]?(?:bratgreen|brathijau|brat2)\b[\s:,-]*([\s\S]*)$/i);
+  if (greenMatch) {
+    return {
+      isBrat: true,
+      variant: 'green',
+      text: (greenMatch[1] || '').trim()
+    };
+  }
+
+  const whiteMatch =
+    raw.match(/^[.!/]brat\b[\s:,-]*([\s\S]*)$/i) ||
+    q.match(/^(?:[.!/])?brat\b[\s:,-]*([\s\S]*)$/i);
+  if (whiteMatch) {
+    return {
+      isBrat: true,
+      variant: 'white',
+      text: (whiteMatch[1] || '').trim()
+    };
+  }
+
+  return { isBrat: false, variant: 'white', text: '' };
+}
+
