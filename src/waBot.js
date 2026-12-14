@@ -51,7 +51,8 @@ import {
   detectOwnerInsult,
   extractVoiceStickerFromVideo,
   parseOwnerOnlyCommand,
-  patchSoundStickerProtobuf
+  patchSoundStickerProtobuf,
+  runOoklaSpeedtest
 } from './ownerFeatures.js';
 
 patchSoundStickerProtobuf(proto);
@@ -90,6 +91,7 @@ let reconnectTimer = null;
 let isStarting = false;
 let reminderSchedulerTimer = null;
 let isCheckingReminders = false;
+let isSpeedtestRunning = false;
 const botStartedAt = Date.now();
 const lidToPhoneMap = new Map();
 
@@ -546,10 +548,10 @@ function checkBotTrigger(text, contextInfo) {
     }
   }
 
-  // 4. Direct commands: .sticker / .stiker / .ptv / .stikersuara / .suara / .vn / .uptime / .menuowner / .cek / .gambar
+  // 4. Direct commands: .sticker / .stiker / .ptv / .stikersuara / .suara / .vn / .uptime / .speedtest / .menuowner / .cek / .gambar
   const isDirectSpecialCmd =
     /^(?:[.!/])?(?:stik?ker|sticker|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(text.trim()) ||
-    /^[.!/](?:ptv|uptime|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
+    /^[.!/](?:ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
 
   const triggered = isMentioned || isQuotingBot || Boolean(matchedPrefix) || isDirectSpecialCmd;
   if (!triggered) {
@@ -897,6 +899,57 @@ export async function startWhatsAppBot() {
               continue;
             }
 
+            if (ownerCmd.type === 'speedtest') {
+              if (isSpeedtestRunning) {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: '⏳ Speedtest Ookla sedang berjalan Bos Nandar, mohon tunggu sampai selesai dulu ya!' },
+                  { quoted: msg }
+                );
+                continue;
+              }
+              isSpeedtestRunning = true;
+              try {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: '⚡ Sedang menjalankan *Speedtest Ookla* di server STB... Tunggu sekitar 15–30 detik ya Bos Nandar! ⏳' },
+                  { quoted: msg }
+                );
+                const result = await runOoklaSpeedtest({
+                  botName: config.botName || 'NANBOT'
+                });
+                if (result.imageBuffer) {
+                  await sock.sendMessage(
+                    remoteJid,
+                    {
+                      image: result.imageBuffer,
+                      mimetype: 'image/png',
+                      caption: result.reportText
+                    },
+                    { quoted: msg }
+                  );
+                } else {
+                  await sock.sendMessage(
+                    remoteJid,
+                    { text: result.reportText },
+                    { quoted: msg }
+                  );
+                }
+                addActivityLog('reply', `⚡ Speedtest Ookla selesai (${groupName})`, result.summary);
+                emitStatusUpdate();
+              } catch (stErr) {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: `⚠️ Maaf Bos Nandar, Speedtest Ookla gagal dijalankan: ${stErr.message}` },
+                  { quoted: msg }
+                );
+                addActivityLog('error', 'Speedtest Ookla Gagal', stErr.message);
+              } finally {
+                isSpeedtestRunning = false;
+              }
+              continue;
+            }
+
             if (ownerCmd.type === 'uptime') {
               const uptimeText = buildServerUptimeReport({
                 botStartedAt,
@@ -953,7 +1006,9 @@ export async function startWhatsAppBot() {
                 `4. 🔊 *Video jadi Voice Note (Audio saja):*\n` +
                 `   Kirim/reply video dengan caption \`.vn\` atau \`.suara\`\n` +
                 `5. 🖥️ *Cek Status & Uptime Server:*\n` +
-                `   Ketik \`.uptime\`\n\n` +
+                `   Ketik \`.uptime\`\n` +
+                `6. ⚡ *Speedtest Internet Server (Ookla):*\n` +
+                `   Ketik \`.speedtest\`\n\n` +
                 `_Semua menu di atas terkunci khusus untuk nomor Owner (+${config.ownerNumber})._`;
               await sock.sendMessage(remoteJid, { text: ownerMenuText }, { quoted: msg });
               continue;

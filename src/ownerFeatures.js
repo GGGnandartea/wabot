@@ -73,6 +73,80 @@ function getDiskSummary() {
 }
 
 /**
+ * Runs Official Ookla Speedtest CLI (`speedtest --accept-license --accept-gdpr --format=json`)
+ * and returns formatted WhatsApp report text + optional official Ookla result PNG buffer.
+ */
+export async function runOoklaSpeedtest({ botName = 'NANBOT' } = {}) {
+  const { stdout } = await execFileAsync(
+    'speedtest',
+    ['--accept-license', '--accept-gdpr', '--format=json'],
+    { timeout: 90000, maxBuffer: 2 * 1024 * 1024 }
+  );
+
+  // Ookla CLI sometimes prints license notice lines before JSON; extract the JSON object
+  const jsonStart = stdout.indexOf('{');
+  const jsonEnd = stdout.lastIndexOf('}');
+  if (jsonStart === -1 || jsonEnd === -1) {
+    throw new Error('Output JSON dari Ookla Speedtest tidak valid.');
+  }
+
+  const data = JSON.parse(stdout.slice(jsonStart, jsonEnd + 1));
+
+  // Bandwidth in Ookla JSON is bytes/sec -> convert to Mbps (* 8 / 1e6)
+  const dlMbps = ((Number(data?.download?.bandwidth || 0) * 8) / 1e6).toFixed(2);
+  const ulMbps = ((Number(data?.upload?.bandwidth || 0) * 8) / 1e6).toFixed(2);
+  const pingMs = Number(data?.ping?.latency || 0).toFixed(2);
+  const jitterMs = Number(data?.ping?.jitter || 0).toFixed(2);
+  const packetLoss =
+    data?.packetLoss !== undefined && data?.packetLoss !== null
+      ? `${Number(data.packetLoss).toFixed(1)}%`
+      : '0%';
+  const isp = data?.isp || '-';
+  const serverName = data?.server?.name || '-';
+  const serverLocation = data?.server?.location || '-';
+  const serverCountry = data?.server?.country || '';
+  const resultUrl = data?.result?.url || '';
+  const extIp = data?.interface?.externalIp || '-';
+
+  const reportText =
+    `⚡ *HASIL SPEEDTEST OOKLA — ${botName}*\n` +
+    `_(Khusus Pemilik Bot: Bos Nandar)_\n\n` +
+    `📥 *Download:* *${dlMbps} Mbps*\n` +
+    `📤 *Upload:* *${ulMbps} Mbps*\n` +
+    `📶 *Ping:* ${pingMs} ms _(Jitter: ${jitterMs} ms)_\n` +
+    `📉 *Packet Loss:* ${packetLoss}\n\n` +
+    `🌐 *ISP:* ${isp}\n` +
+    `📍 *Server:* ${serverName} (${serverLocation}${serverCountry ? ', ' + serverCountry : ''})\n` +
+    `🖥️ *IP Publik:* ${extIp}\n` +
+    `🕒 *Waktu:* ${formatWibDateTime(Date.now())}` +
+    (resultUrl ? `\n🔗 *Link Hasil:* ${resultUrl}` : '');
+
+  // Try fetching the official Ookla PNG result card (`${resultUrl}.png`)
+  let imageBuffer = null;
+  if (resultUrl) {
+    try {
+      const imgRes = await fetch(`${resultUrl}.png`, {
+        redirect: 'follow',
+        signal: AbortSignal.timeout(15000)
+      });
+      const ct = imgRes.headers.get('content-type') || '';
+      if (imgRes.ok && ct.startsWith('image/')) {
+        const buf = Buffer.from(await imgRes.arrayBuffer());
+        if (buf.length > 2048) imageBuffer = buf;
+      }
+    } catch {
+      imageBuffer = null;
+    }
+  }
+
+  return {
+    reportText,
+    imageBuffer,
+    summary: `DL ${dlMbps} Mbps | UL ${ulMbps} Mbps | Ping ${pingMs} ms (${serverName})`
+  };
+}
+
+/**
  * Builds the detailed server & bot status report for the owner's `.uptime` command
  */
 export function buildServerUptimeReport({
@@ -532,6 +606,11 @@ export function parseOwnerOnlyCommand(rawText = '', cleanedQuestion = '', { hasI
   // 1. `.uptime`
   if (/^[.!/]?uptime\b/i.test(raw) || /^[.!/]?uptime\b/i.test(q)) {
     return { type: 'uptime' };
+  }
+
+  // 1b. `.speedtest`
+  if (/^[.!/]?speedtest\b/i.test(raw) || /^[.!/]?speedtest\b/i.test(q)) {
+    return { type: 'speedtest' };
   }
 
   // 2. `.menuowner` / `.owner`
