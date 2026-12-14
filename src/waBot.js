@@ -1141,7 +1141,7 @@ export async function startWhatsAppBot() {
                   `▶️ *Play Inside WhatsApp:*\n${playerUrl}\n\n` +
                   `_Klik link/kartu di atas untuk langsung memutar lagu di dalam WA tanpa download!_`;
 
-                // 1. Always send guaranteed Rich Link Preview Card (works on 100% of Android, iOS & Desktop WA)
+                // Send clean, 100%-supported Rich Link Preview Player Card (Android, iOS & Desktop WA)
                 await sock.sendMessage(
                   remoteJid,
                   {
@@ -1160,68 +1160,6 @@ export async function startWhatsAppBot() {
                   },
                   { quoted: msg }
                 );
-
-                // 2. Also attempt native open_webview button (without viewOnceMessage wrapper)
-                try {
-                  const interactiveMessage = proto.Message.InteractiveMessage.create({
-                    body: proto.Message.InteractiveMessage.Body.create({
-                      text: `🎧 *${track.title}* — ${track.channel}`
-                    }),
-                    footer: proto.Message.InteractiveMessage.Footer.create({
-                      text: 'PLAYING INSIDE WHATSAPP'
-                    }),
-                    nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({
-                      buttons: [
-                        {
-                          name: 'open_webview',
-                          buttonParamsJson: JSON.stringify({
-                            title: '▶️ Play Inside WhatsApp',
-                            link: {
-                              in_app_webview: true,
-                              url: playerUrl,
-                              merchant_url: playerUrl
-                            }
-                          })
-                        }
-                      ]
-                    })
-                  });
-
-                  const waMsg = generateWAMessageFromContent(
-                    remoteJid,
-                    { interactiveMessage },
-                    { quoted: msg, userJid: sock.user?.id }
-                  );
-
-                  const additionalNodes = [
-                    {
-                      tag: 'biz',
-                      attrs: {},
-                      content: [
-                        {
-                          tag: 'interactive',
-                          attrs: { type: 'native_flow', v: '1' },
-                          content: [
-                            {
-                              tag: 'native_flow',
-                              attrs: { name: 'open_webview' }
-                            }
-                          ]
-                        }
-                      ]
-                    }
-                  ];
-                  if (!isGroup) {
-                    additionalNodes.push({ tag: 'bot', attrs: { biz_bot: '1' } });
-                  }
-
-                  await sock.relayMessage(remoteJid, waMsg.message, {
-                    messageId: waMsg.key.id,
-                    additionalNodes
-                  });
-                } catch (interactiveErr) {
-                  console.warn('[WABot] open_webview optional skip:', interactiveErr.message);
-                }
 
                 addActivityLog(
                   'reply',
