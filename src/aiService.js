@@ -26,7 +26,15 @@ function formatSavedNoteLine(n) {
 /**
  * Calls an OpenAI-compatible API or Pollinations Free No-Key AI
  */
-async function callOpenAICompatible({ baseUrl, apiKey, model, systemPrompt, userPrompt }) {
+async function callOpenAICompatible({
+  baseUrl,
+  apiKey,
+  model,
+  systemPrompt,
+  userPrompt,
+  imageBase64 = null,
+  imageMimeType = 'image/jpeg'
+}) {
   const cleanBase = String(baseUrl || 'https://text.pollinations.ai/openai').replace(/\/+$/, '');
   const isPollinations = cleanBase.includes('pollinations.ai');
   const url = isPollinations
@@ -55,7 +63,18 @@ async function callOpenAICompatible({ baseUrl, apiKey, model, systemPrompt, user
         model: model || (isPollinations ? 'openai-fast' : 'llama-3.3-70b-versatile'),
         messages: [
           { role: 'system', content: systemPrompt || 'Kamu adalah asisten AI pintar.' },
-          { role: 'user', content: userPrompt }
+          {
+            role: 'user',
+            content: imageBase64
+              ? [
+                  { type: 'text', text: userPrompt },
+                  {
+                    type: 'image_url',
+                    image_url: { url: `data:${imageMimeType || 'image/jpeg'};base64,${imageBase64}` }
+                  }
+                ]
+              : userPrompt
+          }
         ],
         temperature: 0.4
       }),
@@ -91,7 +110,13 @@ async function callOpenAICompatible({ baseUrl, apiKey, model, systemPrompt, user
  * Calls Gemini with automatic model fallback, and if all Gemini models fail,
  * automatically falls back to Backup AI (including 100% Free No-Key Pollinations AI).
  */
-async function generateWithFallback({ systemPrompt, userPrompt, onFallbackLog }) {
+async function generateWithFallback({
+  systemPrompt,
+  userPrompt,
+  imageBase64 = null,
+  imageMimeType = 'image/jpeg',
+  onFallbackLog
+}) {
   const config = getConfig();
   const geminiKey = (config.geminiApiKey || '').trim();
   const primaryModel = normalizeGeminiModel(config.geminiModel);
@@ -109,9 +134,20 @@ async function generateWithFallback({ systemPrompt, userPrompt, onFallbackLog })
     for (let i = 0; i < modelsToTry.length; i++) {
       const modelName = modelsToTry[i];
       try {
+        const geminiInput = imageBase64
+          ? [
+              { type: 'text', text: userPrompt },
+              {
+                type: 'image',
+                data: imageBase64,
+                mime_type: imageMimeType || 'image/jpeg'
+              }
+            ]
+          : userPrompt;
+
         const interaction = await ai.interactions.create({
           model: modelName,
-          input: userPrompt,
+          input: geminiInput,
           system_instruction: systemPrompt,
           generation_config: {
             temperature: 0.4
@@ -159,7 +195,9 @@ async function generateWithFallback({ systemPrompt, userPrompt, onFallbackLog })
           apiKey: backupKey,
           model: backupModel,
           systemPrompt,
-          userPrompt
+          userPrompt,
+          imageBase64,
+          imageMimeType
         });
         if (typeof onFallbackLog === 'function') {
           onFallbackLog(
@@ -185,7 +223,9 @@ async function generateWithFallback({ systemPrompt, userPrompt, onFallbackLog })
           apiKey: '',
           model: 'openai-fast',
           systemPrompt,
-          userPrompt
+          userPrompt,
+          imageBase64,
+          imageMimeType
         });
         if (typeof onFallbackLog === 'function') {
           onFallbackLog(
@@ -216,6 +256,8 @@ export async function generateGroupAIReply({
   quotedSender = '',
   noteActionInfo = '',
   sendingFileNote = null,
+  imageBuffer = null,
+  imageMimeType = 'image/jpeg',
   onFallbackLog = null
 }) {
   const config = getConfig();
@@ -294,10 +336,17 @@ export async function generateGroupAIReply({
     sendingFileSection = `\n=== 📤 PENGIRIMAN FILE / FOTO OTOMATIS ===\nSistem bot SAAT INI SEDANG MENGIRIMKAN file/foto asli dari catatan "${sendingFileNote.title}" secara langsung bersama balasan ini ke grup WhatsApp!\n- JANGAN PERNAH mengatakan kamu tidak bisa mengirim file/foto karena keterbatasan fitur!\n- Cukup sampaikan dengan ramah, singkat, dan natural bahwa ini file/catatan *${sendingFileNote.title}* yang diminta.\n`;
   }
 
+  let imageNote = '';
+  let imageBase64 = null;
+  if (imageBuffer && Buffer.isBuffer(imageBuffer) && imageBuffer.length > 0) {
+    imageBase64 = imageBuffer.toString('base64');
+    imageNote = `\n=== 👁️ GAMBAR DILAMPIRKAN OLEH PENANYA ===\nPenanya menyertakan atau me-reply sebuah gambar/foto. Lihat, baca semua teks di dalam gambar (jika ada), dan analisis gambar tersebut secara akurat untuk menjawab pertanyaan penanya!\n`;
+  }
+
   const nowStr = formatTimestamp(Date.now());
   const fullUserPrompt = `Waktu Sekarang: ${nowStr} WIB
 Nama Grup WhatsApp: ${contextData.groupName || groupName || 'Grup Pribadi'}
-${externalInfoSection}${savedNotesSection}${historyPromptSection}${quotedSection}${actionSection}${sendingFileSection}
+${externalInfoSection}${savedNotesSection}${historyPromptSection}${quotedSection}${actionSection}${sendingFileSection}${imageNote}
 === PERTANYAAN / PERINTAH SAAT INI ===
 Penanya: ${senderName || 'Anggota'}
 Pesan: ${question || '(Menyebut bot tanpa teks tambahan)'}
@@ -312,6 +361,8 @@ Instruksi Penting:
   const result = await generateWithFallback({
     systemPrompt: config.systemPrompt,
     userPrompt: fullUserPrompt,
+    imageBase64,
+    imageMimeType,
     onFallbackLog
   });
 

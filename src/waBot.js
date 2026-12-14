@@ -79,6 +79,10 @@ import {
   generateAIImage,
   parseImageGenCommand
 } from './imageGenService.js';
+import {
+  fetchCryptoPriceReport,
+  fetchGoldPriceReport
+} from './externalInfoService.js';
 import { generateGroupAIReply } from './aiService.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -558,10 +562,10 @@ function checkBotTrigger(text, contextInfo) {
     }
   }
 
-  // 4. Direct commands: .menu / .brat / .qc / .rangkum / .ytmp3 / .tt / .ig / .sticker / .ptv / .uptime / .speedtest / .gambar
+  // 4. Direct commands: .menu / .brat / .qc / .rangkum / .crypto / .emas / .ytmp3 / .tt / .ig / .sticker / .ptv / .uptime / .speedtest / .gambar
   const isDirectSpecialCmd =
     /^(?:[.!/])?(?:stik?ker|sticker|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(text.trim()) ||
-    /^[.!/](?:menu|help|brat|bratgreen|brathijau|brat2|qc|rangkum|summary|ytmp3|ytmusic|ytaudio|tt|tiktok|ttdl|ig|igdl|instagram|reels|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
+    /^[.!/](?:menu|help|brat|bratgreen|brathijau|brat2|qc|rangkum|summary|crypto|koin|coin|emas|gold|ytmp3|ytmusic|ytaudio|tt|tiktok|ttdl|ig|igdl|instagram|reels|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
 
   const triggered = isMentioned || isQuotingBot || Boolean(matchedPrefix) || isDirectSpecialCmd;
   if (!triggered) {
@@ -889,8 +893,9 @@ export async function startWhatsAppBot() {
             const publicMenuText =
               `🤖 *DAFTAR MENU & PERINTAH — ${botLabel}*\n` +
               `Halo *${senderName}*! Berikut semua fitur yang tersedia:\n\n` +
-              `💬 *1. Tanya AI & Rangkum Obrolan Grup*\n` +
+              `💬 *1. Tanya AI, Baca Foto & Rangkum Grup*\n` +
               `   • \`ai <pertanyaan>\` atau tag/reply pesan bot\n` +
+              `   • Kirim/reply foto + \`ai jelaskan/baca foto ini\` (AI Vision 👁️)\n` +
               `   • \`.rangkum\` — Rangkum otomatis obrolan terbaru di grup\n\n` +
               `📥 *2. Downloader Media Sosial*\n` +
               `   • \`.tt <link TikTok>\` — Download video TikTok tanpa watermark\n` +
@@ -909,9 +914,10 @@ export async function startWhatsAppBot() {
               `   • Kirim/reply file (.pdf/.docx/.xlsx/foto) + \`ai tolong save judulnya ...\`\n` +
               `   • Minta kirim ulang: \`ai kirim <nama file/catatan>\`\n` +
               `   • \`ai list catatan\` | \`ai hapus catatan #ID\`\n\n` +
-              `🌐 *6. Info Real-Time (Cuaca, Berita, Kurs, Wiki)*\n` +
-              `   • \`ai cuaca di Bandung hari ini gimana?\`\n` +
-              `   • \`ai berita terbaru hari ini\` | \`ai kurs dollar hari ini\`\n\n` +
+              `🌐 *6. Info Real-Time (Crypto, Emas, Cuaca, Berita, Kurs)*\n` +
+              `   • \`.crypto <coin>\` — Cek harga BTC, ETH, SOL, DOGE, dll.\n` +
+              `   • \`.emas\` — Cek harga emas 24K/22K/18K per gram hari ini\n` +
+              `   • \`ai cuaca di Bandung hari ini?\` | \`ai berita terbaru\`\n\n` +
               `👑 *7. Menu Khusus Owner (Bos Nandar Only)*\n` +
               `   • \`.sticker\` — Foto jadi stiker / Video jadi stiker suara (maks 30 dtk)\n` +
               `   • \`.ptv\` — Video jadi Video Note bulat bersuara\n` +
@@ -1165,6 +1171,45 @@ export async function startWhatsAppBot() {
               addActivityLog('error', `Gagal Download .${dlCmd.type}`, dlErr.message);
               continue;
             }
+          }
+
+          // ==========================================================
+          // A1e. PUBLIC .crypto <coin> & .emas COMMANDS
+          // ==========================================================
+          const cryptoMatch =
+            text.trim().match(/^[.!/](?:crypto|koin|coin)\b(?:\s+([a-zA-Z0-9-]+))?/i) ||
+            question.trim().match(/^(?:[.!/])?(?:crypto|koin|coin)\b(?:\s+([a-zA-Z0-9-]+))?/i);
+          if (cryptoMatch) {
+            const coinQuery = (cryptoMatch[1] || 'btc').trim();
+            try {
+              const report = await fetchCryptoPriceReport(coinQuery);
+              await sock.sendMessage(remoteJid, { text: report }, { quoted: msg });
+              addActivityLog('reply', `🪙 .crypto ${coinQuery} (${groupName})`, `Diminta oleh ${senderName}`);
+              emitStatusUpdate();
+            } catch (cErr) {
+              await sock.sendMessage(
+                remoteJid,
+                { text: `⚠️ Maaf ${senderName}, gagal cek harga crypto: ${cErr.message}` },
+                { quoted: msg }
+              );
+            }
+            continue;
+          }
+
+          if (/^[.!/](?:emas|gold)\b/i.test(text.trim()) || /^(?:[.!/])?(?:emas|gold)\b$/i.test(question.trim())) {
+            try {
+              const report = await fetchGoldPriceReport();
+              await sock.sendMessage(remoteJid, { text: report }, { quoted: msg });
+              addActivityLog('reply', `🥇 .emas (${groupName})`, `Diminta oleh ${senderName}`);
+              emitStatusUpdate();
+            } catch (gErr) {
+              await sock.sendMessage(
+                remoteJid,
+                { text: `⚠️ Maaf ${senderName}, gagal cek harga emas: ${gErr.message}` },
+                { quoted: msg }
+              );
+            }
+            continue;
           }
 
           // ==========================================================
@@ -1809,8 +1854,36 @@ export async function startWhatsAppBot() {
               : null;
 
           // ==========================================================
-          // D. GENERATE AI REPLY (WITH WEATHER, WEB INFO, SAVED NOTES & CHAT HISTORY)
+          // D. GENERATE AI REPLY (WITH VISION IMAGE READING, WEATHER, WEB INFO, SAVED NOTES & CHAT HISTORY)
           // ==========================================================
+          let visionImageBuffer = null;
+          let visionImageMimeType = 'image/jpeg';
+          if (noteCmd.action === 'none') {
+            try {
+              if (mediaInfo?.mediaType === 'image' && (!mediaInfo.fileLength || mediaInfo.fileLength <= 10 * 1024 * 1024)) {
+                visionImageBuffer = await downloadRawMediaBuffer(msg);
+                visionImageMimeType = mediaInfo.mimeType || 'image/jpeg';
+              } else if (
+                quotedMediaInfo?.mediaType === 'image' &&
+                quotedUnwrapped &&
+                (!quotedMediaInfo.fileLength || quotedMediaInfo.fileLength <= 10 * 1024 * 1024)
+              ) {
+                const fakeQuotedImg = {
+                  key: {
+                    remoteJid,
+                    id: contextInfo?.stanzaId || `quoted-img-${Date.now()}`,
+                    participant: contextInfo?.participant
+                  },
+                  message: quotedUnwrapped
+                };
+                visionImageBuffer = await downloadRawMediaBuffer(fakeQuotedImg);
+                visionImageMimeType = quotedMediaInfo.mimeType || 'image/jpeg';
+              }
+            } catch (visErr) {
+              console.error('[WABot] Gagal mengunduh gambar untuk AI Vision:', visErr.message);
+            }
+          }
+
           const aiReply = await generateGroupAIReply({
             groupId: isGroup ? remoteJid : null,
             groupName,
@@ -1820,6 +1893,8 @@ export async function startWhatsAppBot() {
             quotedSender,
             noteActionInfo,
             sendingFileNote: targetFileNote,
+            imageBuffer: visionImageBuffer,
+            imageMimeType: visionImageMimeType,
             onFallbackLog: (fallbackMsg) => {
               addActivityLog('info', '🔄 Auto-Fallback Model AI', fallbackMsg);
             }

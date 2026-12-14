@@ -238,3 +238,173 @@ export async function gatherExternalKnowledge(questionText = '') {
   return sections.join('\n\n');
 }
 
+const CRYPTO_SYMBOL_MAP = {
+  btc: 'bitcoin',
+  bitcoin: 'bitcoin',
+  eth: 'ethereum',
+  ethereum: 'ethereum',
+  usdt: 'tether',
+  tether: 'tether',
+  usdc: 'usd-coin',
+  bnb: 'binancecoin',
+  sol: 'solana',
+  solana: 'solana',
+  xrp: 'ripple',
+  ripple: 'ripple',
+  doge: 'dogecoin',
+  dogecoin: 'dogecoin',
+  ada: 'cardano',
+  cardano: 'cardano',
+  trx: 'tron',
+  tron: 'tron',
+  ton: 'the-open-network',
+  shib: 'shiba-inu',
+  pepe: 'pepe',
+  sui: 'sui',
+  avax: 'avalanche-2',
+  dot: 'polkadot',
+  link: 'chainlink',
+  ltc: 'litecoin',
+  matic: 'matic-network',
+  pol: 'matic-network',
+  bch: 'bitcoin-cash',
+  uni: 'uniswap',
+  arb: 'arbitrum',
+  op: 'optimism',
+  pi: 'pi-network'
+};
+
+function formatIdr(num) {
+  return 'Rp ' + Math.round(Number(num || 0)).toLocaleString('id-ID');
+}
+
+function formatUsd(num) {
+  const n = Number(num || 0);
+  if (n >= 100) return '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (n >= 1) return '$' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  return '$' + n.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 8 });
+}
+
+/**
+ * Fetches live cryptocurrency price in IDR and USD from CoinGecko
+ */
+export async function fetchCryptoPriceReport(rawCoin = 'btc') {
+  const query = String(rawCoin || 'btc')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]/g, '');
+
+  if (!query) {
+    throw new Error('Masukkan nama atau simbol koin (contoh: `.crypto btc`, `.crypto eth`, `.crypto sol`).');
+  }
+
+  let coinId = CRYPTO_SYMBOL_MAP[query] || '';
+  let displayName = query.toUpperCase();
+  let symbol = query.toUpperCase();
+
+  if (!coinId) {
+    const searchRes = await fetch(
+      `https://api.coingecko.com/api/v3/search?query=${encodeURIComponent(query)}`,
+      { signal: AbortSignal.timeout(10000) }
+    );
+    const searchData = await searchRes.json().catch(() => null);
+    const topCoin = searchData?.coins?.[0];
+    if (!topCoin?.id) {
+      throw new Error(`Koin "${rawCoin}" tidak ditemukan di CoinGecko.`);
+    }
+    coinId = topCoin.id;
+    displayName = topCoin.name || coinId;
+    symbol = (topCoin.symbol || query).toUpperCase();
+  }
+
+  const priceUrl = `https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(
+    coinId
+  )}&vs_currencies=idr,usd&include_24hr_change=true`;
+  const priceRes = await fetch(priceUrl, { signal: AbortSignal.timeout(10000) });
+  if (!priceRes.ok) {
+    throw new Error(`Gagal mengambil harga dari CoinGecko (HTTP ${priceRes.status})`);
+  }
+  const priceData = await priceRes.json();
+  const info = priceData?.[coinId];
+  if (!info || info.idr === undefined) {
+    throw new Error(`Data harga untuk "${rawCoin}" tidak tersedia saat ini.`);
+  }
+
+  const change24h = Number(info.idr_24h_change ?? info.usd_24h_change ?? 0);
+  const arrow = change24h >= 0 ? '📈' : '📉';
+  const sign = change24h >= 0 ? '+' : '';
+  const nowWib = new Date().toLocaleString('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+
+  return (
+    `🪙 *HARGA CRYPTO REAL-TIME — ${displayName} (${symbol})*\n\n` +
+    `🇮🇩 *IDR:* *${formatIdr(info.idr)}*\n` +
+    `🇺🇸 *USD:* *${formatUsd(info.usd)}*\n` +
+    `${arrow} *Perubahan 24 Jam:* ${sign}${change24h.toFixed(2)}%\n\n` +
+    `🕒 _Update: ${nowWib} WIB (Sumber: CoinGecko)_`
+  );
+}
+
+/**
+ * Fetches live 24K gold price per gram (IDR & USD) & per troy ounce
+ */
+export async function fetchGoldPriceReport() {
+  const TROY_OZ_TO_GRAM = 31.1034768;
+
+  const [cgRes, gapiRes] = await Promise.all([
+    fetch(
+      'https://api.coingecko.com/api/v3/simple/price?ids=pax-gold,tether-gold&vs_currencies=idr,usd&include_24hr_change=true',
+      { signal: AbortSignal.timeout(10000) }
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null),
+    fetch('https://api.gold-api.com/price/XAU', { signal: AbortSignal.timeout(10000) })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
+  ]);
+
+  const paxg = cgRes?.['pax-gold'] || cgRes?.['tether-gold'];
+  if (!paxg?.idr) {
+    throw new Error('Gagal mengambil data harga emas saat ini. Coba lagi beberapa saat.');
+  }
+
+  const usdPerOz = Number(gapiRes?.price || paxg.usd || 0);
+  const idrPerOz = Number(paxg.idr || 0);
+  const idrPerGram24k = idrPerOz / TROY_OZ_TO_GRAM;
+  const usdPerGram24k = usdPerOz / TROY_OZ_TO_GRAM;
+  const idrPerGram22k = idrPerGram24k * (22 / 24);
+  const idrPerGram18k = idrPerGram24k * (18 / 24);
+  const change24h = Number(paxg.idr_24h_change ?? paxg.usd_24h_change ?? 0);
+  const arrow = change24h >= 0 ? '📈' : '📉';
+  const sign = change24h >= 0 ? '+' : '';
+
+  const nowWib = new Date().toLocaleString('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+
+  return (
+    `🥇 *HARGA EMAS HARI INI (REAL-TIME)*\n\n` +
+    `✨ *Emas Murni 24K (99.9%):*\n` +
+    `   • Per 1 Gram: *${formatIdr(idrPerGram24k)}* (${formatUsd(usdPerGram24k)})\n` +
+    `   • Per 5 Gram: *${formatIdr(idrPerGram24k * 5)}*\n` +
+    `   • Per 10 Gram: *${formatIdr(idrPerGram24k * 10)}*\n\n` +
+    `💍 *Estimasi Kadar Perhiasan (per gram):*\n` +
+    `   • Emas 22K: ~${formatIdr(idrPerGram22k)}\n` +
+    `   • Emas 18K: ~${formatIdr(idrPerGram18k)}\n\n` +
+    `🌍 *Emas Spot Dunia (XAU):* ${formatUsd(usdPerOz)} / troy oz\n` +
+    `${arrow} *Perubahan 24 Jam:* ${sign}${change24h.toFixed(2)}%\n\n` +
+    `🕒 _Update: ${nowWib} WIB (Harga pasar spot; harga toko/Antam ritel dapat sedikit berbeda karena biaya cetak & pajak)_`
+  );
+}
+
