@@ -49,7 +49,9 @@ import {
   downloadInstagramMedia,
   downloadTikTokVideo,
   downloadYouTubeMp3,
-  parseMediaDownloadCommand
+  parseMediaDownloadCommand,
+  parsePlayMusicCommand,
+  searchAndDownloadYouTubeMusic
 } from './mediaDownloader.js';
 import {
   OWNER_ONLY_DENIAL_TEXT,
@@ -564,10 +566,10 @@ function checkBotTrigger(text, contextInfo) {
     }
   }
 
-  // 4. Direct commands: .menu / .brat / .qc / .rangkum / .crypto / .emas / .edit / .ytmp3 / .tt / .ig / .sticker / .ptv / .uptime / .speedtest / .gambar
+  // 4. Direct commands: .menu / .play / .brat / .qc / .rangkum / .crypto / .emas / .edit / .ytmp3 / .tt / .ig / .sticker / .ptv / .uptime / .speedtest / .gambar
   const isDirectSpecialCmd =
     /^(?:[.!/])?(?:stik?ker|sticker|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(text.trim()) ||
-    /^[.!/](?:menu|help|brat|bratgreen|brathijau|brat2|qc|rangkum|summary|crypto|koin|coin|emas|gold|edit|editfoto|editgambar|ubahfoto|gantifoto|ytmp3|ytmusic|ytaudio|tt|tiktok|ttdl|ig|igdl|instagram|reels|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
+    /^[.!/](?:menu|help|play|playvn|lagu|musik|song|brat|bratgreen|brathijau|brat2|qc|rangkum|summary|crypto|koin|coin|emas|gold|edit|editfoto|editgambar|ubahfoto|gantifoto|ytmp3|ytmusic|ytaudio|tt|tiktok|ttdl|ig|igdl|instagram|reels|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
 
   const triggered = isMentioned || isQuotingBot || Boolean(matchedPrefix) || isDirectSpecialCmd;
   if (!triggered) {
@@ -915,7 +917,9 @@ export async function startWhatsAppBot() {
               `   • \`ai <pertanyaan>\` atau tag/reply pesan bot\n` +
               `   • Kirim/reply foto + \`ai jelaskan/baca foto ini\` (AI Vision 👁️)\n` +
               `   • \`.rangkum\` — Rangkum otomatis obrolan terbaru di grup\n\n` +
-              `📥 *2. Downloader Media Sosial*\n` +
+              `📥 *2. Musik & Downloader Media Sosial*\n` +
+              `   • \`.play <judul lagu>\` atau \`ai putar lagu <judul>\` — Cari & putar lagu langsung di WA 🎵\n` +
+              `   • \`.playvn <judul lagu>\` — Cari & kirim lagu sebagai Voice Note\n` +
               `   • \`.tt <link TikTok>\` — Download video TikTok tanpa watermark\n` +
               `   • \`.ig <link IG/Reels>\` — Download video/Reels Instagram\n` +
               `   • \`.ytmp3 <link YouTube>\` — Download lagu/audio MP3 YouTube\n\n` +
@@ -1092,6 +1096,89 @@ export async function startWhatsAppBot() {
                 { text: `⚠️ Maaf ${senderName}, gagal merangkum obrolan grup: ${sumErr.message}` },
                 { quoted: msg }
               );
+              continue;
+            }
+          }
+
+          // ==========================================================
+          // A1c2. PUBLIC MUSIC SEARCH & PLAY (.play, .lagu, .playvn, ai putar lagu ...)
+          // ==========================================================
+          const playCmd = parsePlayMusicCommand(text, question, quotedText);
+          if (playCmd.isPlay) {
+            if (!playCmd.query) {
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  text: `🎵 Halo ${senderName}! Ketik judul lagu atau nama penyanyinya ya.\nContoh:\n• \`.play dewa 19 kangen\`\n• \`.playvn komang raim laode\`\n• \`ai putar lagu komang\``
+                },
+                { quoted: msg }
+              );
+              continue;
+            }
+
+            try {
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  text: `🔍 Mencari & menyiapkan lagu *"${playCmd.query}"*... Tunggu sebentar ya ${senderName}! 🎵`
+                },
+                { quoted: msg }
+              );
+
+              const musicRes = await searchAndDownloadYouTubeMusic(playCmd.query, {
+                asVoiceNote: playCmd.asVoiceNote
+              });
+
+              const infoCaption =
+                `🎵 *${musicRes.title}*\n` +
+                `👤 Channel: ${musicRes.channel}\n` +
+                `⏱️ Durasi: ${musicRes.durationString}\n` +
+                `🔗 ${musicRes.videoUrl}\n\n` +
+                `_Tinggal klik ▶️ Play pada audio di bawah ini ya!_`;
+
+              if (musicRes.thumbBuffer) {
+                await sock.sendMessage(
+                  remoteJid,
+                  {
+                    image: musicRes.thumbBuffer,
+                    caption: infoCaption
+                  },
+                  { quoted: msg }
+                );
+              } else {
+                await sock.sendMessage(
+                  remoteJid,
+                  { text: infoCaption },
+                  { quoted: msg }
+                );
+              }
+
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  audio: musicRes.buffer,
+                  mimetype: musicRes.mimeType,
+                  fileName: musicRes.fileName,
+                  ptt: musicRes.ptt
+                },
+                { quoted: msg }
+              );
+
+              addActivityLog(
+                'reply',
+                `🎵 .play${playCmd.asVoiceNote ? 'vn' : ''} dikirim ke ${senderName} (${groupName})`,
+                `${musicRes.title} (${musicRes.durationString})`
+              );
+              emitStatusUpdate();
+              continue;
+            } catch (playErr) {
+              console.error('[WABot] Gagal .play:', playErr.message);
+              await sock.sendMessage(
+                remoteJid,
+                { text: `⚠️ Maaf ${senderName}, gagal mencari/memutar lagu: ${playErr.message}` },
+                { quoted: msg }
+              );
+              addActivityLog('error', 'Gagal Putar Lagu (.play)', playErr.message);
               continue;
             }
           }

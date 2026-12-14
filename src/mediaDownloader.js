@@ -38,6 +38,164 @@ function extractFirstUrl(text = '') {
 }
 
 /**
+ * Parses `.play <query>`, `.lagu <query>`, `.musik <query>`, `.playvn <query>`
+ * or natural language like `ai putar lagu komang` / `ai cari lagu dewa 19 kangen`
+ */
+export function parsePlayMusicCommand(rawText = '', cleanedQuestion = '', quotedText = '') {
+  const raw = String(rawText || '').trim();
+  const q = String(cleanedQuestion || raw).trim();
+
+  // Direct dot commands: .play, .playvn, .lagu, .musik, .song
+  const directMatch =
+    raw.match(/^[.!/](playvn|play|lagu|musik|song)\b([\s\S]*)$/i) ||
+    q.match(/^[.!/](playvn|play|lagu|musik|song)\b([\s\S]*)$/i);
+  if (directMatch) {
+    const cmd = directMatch[1].toLowerCase();
+    const arg = String(directMatch[2] || '').trim() || String(quotedText || '').trim();
+    return {
+      isPlay: true,
+      asVoiceNote: cmd === 'playvn',
+      query: arg
+    };
+  }
+
+  // Natural language after AI trigger: "putar lagu ...", "cariin lagu ...", "play lagu ...", "mainkan lagu ..."
+  const nlMatch = q.match(
+    /^(?:tolong\s+|coba\s+|bisa\s+)?(?:putar(?:in|kan)?|main(?:in|kan)?|setel(?:in|kan)?|play|cari(?:in|kan)?)\s+(?:lagu|musik|song|mp3)(?:\s+(?:yang\s+judulnya|judulnya|berjudul))?\s+(.+)$/i
+  );
+  if (nlMatch) {
+    let songQuery = nlMatch[1].trim();
+    const wantsVn = /\b(?:vn|voice\s*note)\b/i.test(songQuery);
+    songQuery = songQuery
+      .replace(/\b(?:terus\s+)?(?:play|putar|kirim)\s+(?:di\s+)?(?:wa|whatsapp|sini|grup)\b/gi, '')
+      .replace(/\b(?:dong|ya|yah|please|pls|plis)\b$/i, '')
+      .trim();
+    if (songQuery) {
+      return {
+        isPlay: true,
+        asVoiceNote: wantsVn,
+        query: songQuery
+      };
+    }
+  }
+
+  return { isPlay: false, asVoiceNote: false, query: '' };
+}
+
+/**
+ * Searches YouTube by song title/query and downloads playable audio (MP3 or OGG/Opus VN)
+ */
+export async function searchAndDownloadYouTubeMusic(query, { asVoiceNote = false } = {}) {
+  const cleanQuery = String(query || '').trim();
+  if (!cleanQuery) {
+    throw new Error('Judul lagu tidak boleh kosong.');
+  }
+
+  const isDirectYtUrl = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i.test(cleanQuery);
+  const searchTarget = isDirectYtUrl ? cleanQuery : `ytsearch1:${cleanQuery}`;
+
+  // Step 1: Search & fetch metadata
+  let metaOut = '';
+  try {
+    const { stdout } = await execFileAsync(
+      'yt-dlp',
+      [
+        '--no-playlist',
+        '--print',
+        '%(id)s|||%(title)s|||%(channel)s|||%(duration_string)s|||%(webpage_url)s|||%(thumbnail)s|||%(duration)s',
+        '--no-warnings',
+        searchTarget
+      ],
+      { timeout: 30000 }
+    );
+    metaOut = String(stdout || '').trim().split('\n')[0] || '';
+  } catch (err) {
+    throw new Error(`Gagal mencari lagu di YouTube: ${err.message}`);
+  }
+
+  if (!metaOut || !metaOut.includes('|||')) {
+    throw new Error(`Lagu "${cleanQuery}" tidak ditemukan di YouTube.`);
+  }
+
+  const [videoId, rawTitle, rawChannel, rawDurStr, rawUrl, rawThumb, rawDurSec] = metaOut.split('|||');
+  const title = (rawTitle || cleanQuery).trim().slice(0, 110);
+  const channel = (rawChannel || 'YouTube').trim().slice(0, 60);
+  const durationString = (rawDurStr || '-').trim();
+  const videoUrl = (rawUrl || (videoId ? `https://youtu.be/${videoId}` : '')).trim();
+  const thumbnailUrl = (rawThumb || '').trim();
+  const durationSec = Number(rawDurSec) || 0;
+
+  if (!videoUrl) {
+    throw new Error(`Lagu "${cleanQuery}" tidak ditemukan di YouTube.`);
+  }
+  if (durationSec > 900) {
+    throw new Error(`Durasi lagu terlalu panjang (${durationString}, maksimal 15 menit). Coba cari versi lagu aslinya ya.`);
+  }
+
+  // Step 2: Download audio + optional thumbnail in parallel
+  const tmpDir = os.tmpdir();
+  const prefix = `wabot-play-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const outTpl = path.join(tmpDir, `${prefix}.%(ext)s`);
+
+  const thumbPromise = thumbnailUrl
+    ? fetch(thumbnailUrl, { signal: AbortSignal.timeout(10000) })
+        .then((r) => (r.ok ? r.arrayBuffer() : null))
+        .then((ab) => (ab ? Buffer.from(ab) : null))
+        .catch(() => null)
+    : Promise.resolve(null);
+
+  try {
+    const audioFormat = asVoiceNote ? 'opus' : 'mp3';
+    const dlArgs = [
+      '--no-playlist',
+      '-x',
+      '--audio-format',
+      audioFormat,
+      '--audio-quality',
+      asVoiceNote ? '64K' : '128K',
+      '--max-filesize',
+      '25M',
+      '--no-warnings',
+      '-o',
+      outTpl,
+      videoUrl
+    ];
+
+    const [, thumbBuffer] = await Promise.all([
+      execFileAsync('yt-dlp', dlArgs, { timeout: 120000 }),
+      thumbPromise
+    ]);
+
+    const preferredExts = asVoiceNote ? ['.opus', '.ogg', '.mp3', '.m4a'] : ['.mp3', '.m4a', '.opus'];
+    const outFile = findOutputFile(tmpDir, prefix, preferredExts);
+    if (!outFile) {
+      throw new Error('Audio tidak berhasil diunduh (mungkin ukuran terlalu besar atau video dibatasi).');
+    }
+
+    const buffer = fs.readFileSync(outFile);
+    if (buffer.length > MAX_DOWNLOAD_BYTES) {
+      throw new Error('Ukuran file audio melebihi batas 28 MB.');
+    }
+
+    const ext = asVoiceNote ? 'ogg' : 'mp3';
+    const safeFileName = `${title.replace(/[\\/:*?"<>|]/g, '_').slice(0, 70)}.${ext}`;
+    return {
+      buffer,
+      thumbBuffer,
+      title,
+      channel,
+      durationString,
+      videoUrl,
+      fileName: safeFileName,
+      mimeType: asVoiceNote ? 'audio/ogg; codecs=opus' : 'audio/mpeg',
+      ptt: Boolean(asVoiceNote)
+    };
+  } finally {
+    cleanupPrefix(tmpDir, prefix);
+  }
+}
+
+/**
  * Parses `.ytmp3 <url>`, `.tt <url>`, `.ig <url>` commands
  */
 export function parseMediaDownloadCommand(rawText = '', cleanedQuestion = '', quotedText = '') {
