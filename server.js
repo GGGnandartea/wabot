@@ -124,6 +124,8 @@ app.post('/api/config', (req, res) => {
       googleDriveEnabled: body.googleDriveEnabled !== undefined ? Boolean(body.googleDriveEnabled) : true,
       googleDriveScriptUrl: body.googleDriveScriptUrl !== undefined ? String(body.googleDriveScriptUrl).trim() : undefined,
       googleDriveFolderName: body.googleDriveFolderName ? String(body.googleDriveFolderName).trim() : 'WabotAI_Files',
+      cloudflareAccountId: body.cloudflareAccountId !== undefined ? String(body.cloudflareAccountId).trim() : undefined,
+      cloudflareApiToken: body.cloudflareApiToken !== undefined ? String(body.cloudflareApiToken).trim() : undefined,
       botName: body.botName || 'NANBOT',
       maxMessagesPerGroup: Number(body.maxMessagesPerGroup) || 500,
       recentContextCount: Number(body.recentContextCount) || 80,

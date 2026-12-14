@@ -92,6 +92,8 @@ const DEFAULT_CONFIG = {
   googleDriveEnabled: true,
   googleDriveScriptUrl: process.env.GOOGLE_DRIVE_SCRIPT_URL || '',
   googleDriveFolderName: 'WabotAI_Files',
+  cloudflareAccountId: process.env.CLOUDFLARE_ACCOUNT_ID || '',
+  cloudflareApiToken: process.env.CLOUDFLARE_API_TOKEN || '',
   botName: 'NANBOT',
   ownerNumber: '6282116847292',
   ownerName: 'Nandar',

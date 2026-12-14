@@ -76,7 +76,9 @@ import {
   parseReminderCommand
 } from './reminderStore.js';
 import {
+  editAIImage,
   generateAIImage,
+  parseImageEditCommand,
   parseImageGenCommand
 } from './imageGenService.js';
 import {
@@ -562,10 +564,10 @@ function checkBotTrigger(text, contextInfo) {
     }
   }
 
-  // 4. Direct commands: .menu / .brat / .qc / .rangkum / .crypto / .emas / .ytmp3 / .tt / .ig / .sticker / .ptv / .uptime / .speedtest / .gambar
+  // 4. Direct commands: .menu / .brat / .qc / .rangkum / .crypto / .emas / .edit / .ytmp3 / .tt / .ig / .sticker / .ptv / .uptime / .speedtest / .gambar
   const isDirectSpecialCmd =
     /^(?:[.!/])?(?:stik?ker|sticker|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(text.trim()) ||
-    /^[.!/](?:menu|help|brat|bratgreen|brathijau|brat2|qc|rangkum|summary|crypto|koin|coin|emas|gold|ytmp3|ytmusic|ytaudio|tt|tiktok|ttdl|ig|igdl|instagram|reels|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
+    /^[.!/](?:menu|help|brat|bratgreen|brathijau|brat2|qc|rangkum|summary|crypto|koin|coin|emas|gold|edit|editfoto|editgambar|ubahfoto|gantifoto|ytmp3|ytmusic|ytaudio|tt|tiktok|ttdl|ig|igdl|instagram|reels|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
 
   const triggered = isMentioned || isQuotingBot || Boolean(matchedPrefix) || isDirectSpecialCmd;
   if (!triggered) {
@@ -901,8 +903,9 @@ export async function startWhatsAppBot() {
               `   • \`.tt <link TikTok>\` — Download video TikTok tanpa watermark\n` +
               `   • \`.ig <link IG/Reels>\` — Download video/Reels Instagram\n` +
               `   • \`.ytmp3 <link YouTube>\` — Download lagu/audio MP3 YouTube\n\n` +
-              `🎨 *3. Buat Gambar AI & Stiker*\n` +
+              `🎨 *3. Buat & Edit Gambar AI + Stiker*\n` +
               `   • \`.gambar <deskripsi>\` atau \`ai buatkan gambar <deskripsi>\`\n` +
+              `   • Kirim/reply foto + \`ai ubah bajunya jadi warna putih\` atau \`.edit <perintah>\`\n` +
               `   • \`.brat <kata-kata>\` / \`.bratgreen <kata-kata>\` — Stiker teks Brat\n` +
               `   • \`.qc <kata-kata>\` — Stiker bubble chat WA (bisa reply chat orang)\n\n` +
               `⏰ *4. Jadwal Pengingat Otomatis (WIB)*\n` +
@@ -1611,6 +1614,93 @@ export async function startWhatsAppBot() {
                 );
                 continue;
               }
+            }
+          }
+
+          // ==========================================================
+          // A2a. CHECK AI IMAGE EDITING COMMAND (SEND/REPLY PHOTO + EDIT INSTRUCTION)
+          // ==========================================================
+          const imgEditCmd = parseImageEditCommand(text, question, hasImageMedia);
+          if (imgEditCmd.isImageEdit) {
+            if (!hasImageMedia) {
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  text: `🖌️ Halo ${senderName}! Kirim atau *reply* sebuah foto lalu tulis instruksi editnya ya.\nContoh:\n• Kirim/reply foto + \`ai ubah bajunya jadi warna putih\`\n• Kirim/reply foto + \`.edit ganti background jadi pantai\``
+                },
+                { quoted: msg }
+              );
+              continue;
+            }
+            if (!imgEditCmd.instruction) {
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  text: `🖌️ Halo ${senderName}! Tulis instruksi edit fotonya ya.\nContoh: \`.edit ubah bajunya jadi warna putih\``
+                },
+                { quoted: msg }
+              );
+              continue;
+            }
+            try {
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  text: `🖌️ Halo ${senderName}! Sedang mengedit foto sesuai perintah: _"${imgEditCmd.instruction}"_ ... Tunggu sebentar ya! ⏳`
+                },
+                { quoted: msg }
+              );
+
+              let srcImgBuf = null;
+              let srcMime = 'image/jpeg';
+              if (mediaInfo?.mediaType === 'image') {
+                srcImgBuf = await downloadRawMediaBuffer(msg);
+                srcMime = mediaInfo.mimeType || 'image/jpeg';
+              } else if (quotedMediaInfo?.mediaType === 'image' && quotedUnwrapped) {
+                const fakeQuotedEdit = {
+                  key: {
+                    remoteJid,
+                    id: contextInfo?.stanzaId || `quoted-edit-${Date.now()}`,
+                    participant: contextInfo?.participant
+                  },
+                  message: quotedUnwrapped
+                };
+                srcImgBuf = await downloadRawMediaBuffer(fakeQuotedEdit);
+                srcMime = quotedMediaInfo.mimeType || 'image/jpeg';
+              }
+
+              const editRes = await editAIImage(srcImgBuf, srcMime, imgEditCmd.instruction);
+              const editCaption =
+                `🖌️ *Edit Foto AI Selesai!*\n` +
+                `📝 Perintah: _${imgEditCmd.instruction}_\n` +
+                `🤖 Oleh: ${config.botName || 'NANBOT'} (${editRes.provider} • ${editRes.model})`;
+
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  image: editRes.buffer,
+                  mimetype: editRes.mimeType || 'image/jpeg',
+                  caption: editCaption
+                },
+                { quoted: msg }
+              );
+
+              addActivityLog(
+                'reply',
+                `🖌️ Edit Foto AI untuk ${senderName} (${groupName})`,
+                `${imgEditCmd.instruction} [${editRes.model}]`
+              );
+              emitStatusUpdate();
+              continue;
+            } catch (editErr) {
+              console.error('[WABot] Gagal edit foto AI:', editErr.message);
+              await sock.sendMessage(
+                remoteJid,
+                { text: `⚠️ Maaf ${senderName}, gagal mengedit foto AI: ${editErr.message}` },
+                { quoted: msg }
+              );
+              addActivityLog('error', 'Gagal Edit Foto AI', editErr.message);
+              continue;
             }
           }
 
