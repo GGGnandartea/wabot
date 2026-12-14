@@ -346,3 +346,157 @@ export function parseBratCommand(rawText = '', cleanedQuestion = '') {
   return { isBrat: false, variant: 'white', text: '' };
 }
 
+/**
+ * Generates a WhatsApp Quoted Chat (.qc) 512x512 WebP sticker
+ * with circular avatar (from profile picture URL or colored initial), sender name, bubble, and timestamp
+ */
+export async function createQcSticker({
+  text = '',
+  senderName = 'Anggota',
+  avatarUrl = null,
+  packName = 'NANBOT QC',
+  author = 'Bos Nandar'
+}) {
+  const cleanText = String(text || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .slice(0, 220);
+
+  if (!cleanText) {
+    throw new Error('Kata-kata untuk stiker .qc tidak boleh kosong.');
+  }
+
+  const displayName = String(senderName || 'Anggota').trim().slice(0, 28);
+  const timeStr = new Date().toLocaleTimeString('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  });
+
+  // Dynamic font size & line wrapping inside the chat bubble
+  let fontSize = 28;
+  let maxCharsPerLine = 22;
+  let maxLines = 7;
+  if (cleanText.length <= 28) {
+    fontSize = 32;
+    maxCharsPerLine = 18;
+    maxLines = 4;
+  } else if (cleanText.length <= 80) {
+    fontSize = 27;
+    maxCharsPerLine = 23;
+    maxLines = 6;
+  } else {
+    fontSize = 22;
+    maxCharsPerLine = 28;
+    maxLines = 8;
+  }
+
+  const lines = wrapTextLines(cleanText, maxCharsPerLine, maxLines);
+  const lineHeight = Math.round(fontSize * 1.32);
+
+  // Compute bubble geometry
+  const avatarSize = 84;
+  const avatarX = 16;
+  const bubbleX = avatarX + avatarSize + 14; // 114
+  const maxBubbleW = 512 - bubbleX - 16; // 382
+  const padX = 22;
+  const nameHeight = 32;
+  const textBlockH = lines.length * lineHeight;
+  const bubbleH = Math.min(440, Math.max(118, 22 + nameHeight + textBlockH + 34));
+  const bubbleY = Math.round((512 - bubbleH) / 2);
+  const avatarY = bubbleY + 4;
+
+  // Estimate bubble width tightly to text length (minimum 210, max 382)
+  const longestLineChars = Math.max(
+    displayName.length * 0.9,
+    ...lines.map((l) => l.length)
+  );
+  const estTextW = Math.round(longestLineChars * fontSize * 0.58) + padX * 2 + 24;
+  const bubbleW = Math.max(220, Math.min(maxBubbleW, estTextW));
+
+  // Color palette for sender name & fallback avatar
+  const palette = ['#25D366', '#53BDEB', '#FF9F43', '#FF6B81', '#A29BFE', '#00D2D3', '#FECA57'];
+  let hash = 0;
+  for (let i = 0; i < displayName.length; i++) {
+    hash = (hash * 31 + displayName.charCodeAt(i)) >>> 0;
+  }
+  const accentColor = palette[hash % palette.length];
+  const initial = (displayName.replace(/[^a-zA-Z0-9]/g, '')[0] || 'A').toUpperCase();
+
+  // Try downloading circular avatar image if available
+  let avatarCircleBuf = null;
+  if (avatarUrl) {
+    try {
+      const res = await fetch(avatarUrl, { signal: AbortSignal.timeout(8000) });
+      if (res.ok) {
+        const rawAvatar = Buffer.from(await res.arrayBuffer());
+        const circleMask = Buffer.from(
+          `<svg width="${avatarSize}" height="${avatarSize}"><circle cx="${avatarSize / 2}" cy="${avatarSize / 2}" r="${avatarSize / 2}" fill="#fff"/></svg>`
+        );
+        avatarCircleBuf = await sharp(rawAvatar)
+          .resize(avatarSize, avatarSize, { fit: 'cover' })
+          .composite([{ input: circleMask, blend: 'dest-in' }])
+          .png()
+          .toBuffer();
+      }
+    } catch {
+      avatarCircleBuf = null;
+    }
+  }
+
+  const textStartY = bubbleY + 24 + nameHeight + Math.round(fontSize * 0.85);
+  const textSvgLines = lines
+    .map((line, idx) => {
+      const y = textStartY + idx * lineHeight;
+      return `<text x="${bubbleX + padX}" y="${y}" font-family="Segoe UI, Arial, DejaVu Sans, Liberation Sans, sans-serif" font-size="${fontSize}" font-weight="400" fill="#E9EDEF">${escapeXml(line)}</text>`;
+    })
+    .join('\n');
+
+  const fallbackAvatarSvg = !avatarCircleBuf
+    ? `<circle cx="${avatarX + avatarSize / 2}" cy="${avatarY + avatarSize / 2}" r="${avatarSize / 2}" fill="${accentColor}"/>
+       <text x="${avatarX + avatarSize / 2}" y="${avatarY + avatarSize / 2 + 13}" font-family="Arial, DejaVu Sans, sans-serif" font-size="38" font-weight="700" text-anchor="middle" fill="#111B21">${escapeXml(initial)}</text>`
+    : '';
+
+  // WhatsApp Dark Mode bubble with speech tail on top-left
+  const tailPath = `M ${bubbleX + 6} ${bubbleY} L ${bubbleX - 12} ${bubbleY} Q ${bubbleX - 2} ${bubbleY + 10} ${bubbleX} ${bubbleY + 22} Z`;
+
+  const svg = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+      ${fallbackAvatarSvg}
+      <path d="${tailPath}" fill="#202C33"/>
+      <rect x="${bubbleX}" y="${bubbleY}" width="${bubbleW}" height="${bubbleH}" rx="20" ry="20" fill="#202C33"/>
+      <text x="${bubbleX + padX}" y="${bubbleY + 38}" font-family="Segoe UI, Arial, DejaVu Sans, Liberation Sans, sans-serif" font-size="24" font-weight="700" fill="${accentColor}">${escapeXml(displayName)}</text>
+      ${textSvgLines}
+      <text x="${bubbleX + bubbleW - 18}" y="${bubbleY + bubbleH - 14}" font-family="Segoe UI, Arial, DejaVu Sans, sans-serif" font-size="18" text-anchor="end" fill="#8696A0">${escapeXml(timeStr)}</text>
+    </svg>`
+  );
+
+  let pipeline = sharp(svg).resize(512, 512);
+  if (avatarCircleBuf) {
+    pipeline = pipeline.composite([{ input: avatarCircleBuf, left: avatarX, top: avatarY }]);
+  }
+
+  const webpBuffer = await pipeline.webp({ quality: 92 }).toBuffer();
+  return addStickerExif(webpBuffer, packName, author);
+}
+
+/**
+ * Parses `.qc <kata-kata>` command
+ */
+export function parseQcCommand(rawText = '', cleanedQuestion = '') {
+  const raw = String(rawText || '').trim();
+  const q = String(cleanedQuestion || raw).trim();
+
+  const match =
+    raw.match(/^[.!/]qc\b[\s:,-]*([\s\S]*)$/i) ||
+    q.match(/^(?:[.!/])?qc\b[\s:,-]*([\s\S]*)$/i);
+  if (match) {
+    return {
+      isQc: true,
+      text: (match[1] || '').trim()
+    };
+  }
+  return { isQc: false, text: '' };
+}
+

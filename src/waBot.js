@@ -40,9 +40,17 @@ import {
 import {
   createWhatsAppSticker,
   createBratSticker,
+  createQcSticker,
   parseStickerCommand,
-  parseBratCommand
+  parseBratCommand,
+  parseQcCommand
 } from './stickerService.js';
+import {
+  downloadInstagramMedia,
+  downloadTikTokVideo,
+  downloadYouTubeMp3,
+  parseMediaDownloadCommand
+} from './mediaDownloader.js';
 import {
   OWNER_ONLY_DENIAL_TEXT,
   buildOwnerDefenseReply,
@@ -550,10 +558,10 @@ function checkBotTrigger(text, contextInfo) {
     }
   }
 
-  // 4. Direct commands: .menu / .brat / .sticker / .stiker / .ptv / .stikersuara / .suara / .vn / .uptime / .speedtest / .menuowner / .cek / .gambar
+  // 4. Direct commands: .menu / .brat / .qc / .rangkum / .ytmp3 / .tt / .ig / .sticker / .ptv / .uptime / .speedtest / .gambar
   const isDirectSpecialCmd =
     /^(?:[.!/])?(?:stik?ker|sticker|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(text.trim()) ||
-    /^[.!/](?:menu|help|brat|bratgreen|brathijau|brat2|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
+    /^[.!/](?:menu|help|brat|bratgreen|brathijau|brat2|qc|rangkum|summary|ytmp3|ytmusic|ytaudio|tt|tiktok|ttdl|ig|igdl|instagram|reels|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
 
   const triggered = isMentioned || isQuotingBot || Boolean(matchedPrefix) || isDirectSpecialCmd;
   if (!triggered) {
@@ -881,26 +889,30 @@ export async function startWhatsAppBot() {
             const publicMenuText =
               `🤖 *DAFTAR MENU & PERINTAH — ${botLabel}*\n` +
               `Halo *${senderName}*! Berikut semua fitur yang tersedia:\n\n` +
-              `💬 *1. Tanya AI & Cari Obrolan Grup*\n` +
+              `💬 *1. Tanya AI & Rangkum Obrolan Grup*\n` +
               `   • \`ai <pertanyaan>\` atau tag/reply pesan bot\n` +
-              `   • Contoh: \`ai tadi siapa yang bahas futsal?\`\n\n` +
-              `🎨 *2. Buat Gambar AI & Stiker Brat*\n` +
+              `   • \`.rangkum\` — Rangkum otomatis obrolan terbaru di grup\n\n` +
+              `📥 *2. Downloader Media Sosial*\n` +
+              `   • \`.tt <link TikTok>\` — Download video TikTok tanpa watermark\n` +
+              `   • \`.ig <link IG/Reels>\` — Download video/Reels Instagram\n` +
+              `   • \`.ytmp3 <link YouTube>\` — Download lagu/audio MP3 YouTube\n\n` +
+              `🎨 *3. Buat Gambar AI & Stiker*\n` +
               `   • \`.gambar <deskripsi>\` atau \`ai buatkan gambar <deskripsi>\`\n` +
-              `   • \`.brat <kata-kata>\` — Stiker teks gaya Brat (putih)\n` +
-              `   • \`.bratgreen <kata-kata>\` — Stiker teks gaya Brat (hijau neon)\n\n` +
-              `⏰ *3. Jadwal Pengingat Otomatis (WIB)*\n` +
+              `   • \`.brat <kata-kata>\` / \`.bratgreen <kata-kata>\` — Stiker teks Brat\n` +
+              `   • \`.qc <kata-kata>\` — Stiker bubble chat WA (bisa reply chat orang)\n\n` +
+              `⏰ *4. Jadwal Pengingat Otomatis (WIB)*\n` +
               `   • \`ai ingetin besok jam 10 pergi beli makan\`\n` +
               `   • \`ai ingetin 15 menit lagi angkat jemuran\`\n` +
               `   • \`ai ingetin setiap hari jam 07.00 sarapan\`\n` +
               `   • \`ai list pengingat\` | \`ai hapus pengingat #ID\`\n\n` +
-              `📌 *4. Simpan Catatan & File Permanen (Google Drive)*\n` +
+              `📌 *5. Simpan Catatan & File Permanen (Google Drive)*\n` +
               `   • Kirim/reply file (.pdf/.docx/.xlsx/foto) + \`ai tolong save judulnya ...\`\n` +
               `   • Minta kirim ulang: \`ai kirim <nama file/catatan>\`\n` +
               `   • \`ai list catatan\` | \`ai hapus catatan #ID\`\n\n` +
-              `🌐 *5. Info Real-Time (Cuaca, Berita, Kurs, Wiki)*\n` +
+              `🌐 *6. Info Real-Time (Cuaca, Berita, Kurs, Wiki)*\n` +
               `   • \`ai cuaca di Bandung hari ini gimana?\`\n` +
               `   • \`ai berita terbaru hari ini\` | \`ai kurs dollar hari ini\`\n\n` +
-              `👑 *6. Menu Khusus Owner (Bos Nandar Only)*\n` +
+              `👑 *7. Menu Khusus Owner (Bos Nandar Only)*\n` +
               `   • \`.sticker\` — Foto jadi stiker / Video jadi stiker suara (maks 30 dtk)\n` +
               `   • \`.ptv\` — Video jadi Video Note bulat bersuara\n` +
               `   • \`.vn\` / \`.suara\` — Video jadi Voice Note\n` +
@@ -955,6 +967,202 @@ export async function startWhatsAppBot() {
                 { text: `⚠️ Maaf ${senderName}, gagal membuat stiker brat: ${bratErr.message}` },
                 { quoted: msg }
               );
+              continue;
+            }
+          }
+
+          // ==========================================================
+          // A1b. PUBLIC .qc (QUOTED CHAT STICKER) COMMAND
+          // ==========================================================
+          const qcCmd = parseQcCommand(text, question);
+          if (qcCmd.isQc) {
+            const targetText = qcCmd.text || quotedText;
+            if (!targetText) {
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  text: `💬 Halo ${senderName}! Ketik kata-katanya setelah \`.qc\` atau reply chat orang lalu ketik \`.qc\`.\nContoh: \`.qc ngopi dulu biar ga panik\``
+                },
+                { quoted: msg }
+              );
+              continue;
+            }
+            try {
+              // If user replied to someone else without custom text (or with custom text), use quoted author's name & avatar
+              const useQuotedAuthor = Boolean(contextInfo?.participant && quotedText);
+              const targetJid = useQuotedAuthor ? contextInfo.participant : senderJid;
+              const targetName = useQuotedAuthor ? quotedSender || senderName : senderName;
+
+              let avatarUrl = null;
+              if (targetJid) {
+                try {
+                  avatarUrl = await sock.profilePictureUrl(targetJid, 'image');
+                } catch {
+                  avatarUrl = null;
+                }
+              }
+
+              const qcBuf = await createQcSticker({
+                text: targetText,
+                senderName: targetName,
+                avatarUrl,
+                packName: `${config.botName || 'NANBOT'} QC`,
+                author: 'Bos Nandar'
+              });
+
+              await sock.sendMessage(remoteJid, { sticker: qcBuf }, { quoted: msg });
+              addActivityLog(
+                'reply',
+                `💬 Stiker .qc dibuat untuk ${senderName} (${groupName})`,
+                `${targetName}: "${targetText.slice(0, 70)}"`
+              );
+              emitStatusUpdate();
+              continue;
+            } catch (qcErr) {
+              await sock.sendMessage(
+                remoteJid,
+                { text: `⚠️ Maaf ${senderName}, gagal membuat stiker .qc: ${qcErr.message}` },
+                { quoted: msg }
+              );
+              continue;
+            }
+          }
+
+          // ==========================================================
+          // A1c. PUBLIC .rangkum (SUMMARIZE GROUP CHAT WITH AI)
+          // ==========================================================
+          const rangkumMatch =
+            text.trim().match(/^[.!/](?:rangkum|summary)(?:\s+(\d+))?\b/i) ||
+            question.trim().match(/^(?:[.!/])?(?:rangkum|summary)(?:\s+(\d+))?\b/i);
+          if (rangkumMatch) {
+            if (!isGroup) {
+              await sock.sendMessage(
+                remoteJid,
+                { text: '📝 Perintah `.rangkum` hanya berlaku di dalam grup WhatsApp ya!' },
+                { quoted: msg }
+              );
+              continue;
+            }
+            try {
+              const requestedCount = Math.min(120, Math.max(15, Number(rangkumMatch[1]) || 60));
+              const summaryPrompt = `Tolong buatkan rangkuman yang sangat rapi, jelas, dan poin-poin dari ${requestedCount} obrolan terbaru di grup "${groupName}". Kelompokkan topik-topik pentingnya, sebutkan siapa yang membahas apa jika relevan, dan tulis dalam Bahasa Indonesia yang santai namun informatif.`;
+
+              const summaryReply = await generateGroupAIReply({
+                groupId: remoteJid,
+                groupName,
+                senderName,
+                question: summaryPrompt,
+                onFallbackLog: (fallbackMsg) => {
+                  addActivityLog('info', '🔄 Auto-Fallback Model AI', fallbackMsg);
+                }
+              });
+
+              await sock.sendMessage(remoteJid, { text: summaryReply }, { quoted: msg });
+              addActivityLog('reply', `📝 Rangkuman Grup (${groupName})`, `Diminta oleh ${senderName}`);
+              emitStatusUpdate();
+              continue;
+            } catch (sumErr) {
+              await sock.sendMessage(
+                remoteJid,
+                { text: `⚠️ Maaf ${senderName}, gagal merangkum obrolan grup: ${sumErr.message}` },
+                { quoted: msg }
+              );
+              continue;
+            }
+          }
+
+          // ==========================================================
+          // A1d. PUBLIC MEDIA DOWNLOADERS (.ytmp3, .tt, .ig)
+          // ==========================================================
+          const dlCmd = parseMediaDownloadCommand(text, question, quotedText);
+          if (dlCmd.type !== 'none') {
+            if (!dlCmd.url) {
+              const usageMap = {
+                ytmp3: '`.ytmp3 https://youtu.be/...`',
+                tt: '`.tt https://vt.tiktok.com/...`',
+                ig: '`.ig https://www.instagram.com/reel/...`'
+              };
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  text: `📥 Halo ${senderName}! Sertakan link-nya ya.\nContoh: ${usageMap[dlCmd.type]}`
+                },
+                { quoted: msg }
+              );
+              continue;
+            }
+
+            try {
+              const labelMap = {
+                ytmp3: '🎵 YouTube MP3',
+                tt: '📱 Video TikTok (Tanpa Watermark)',
+                ig: '📸 Video/Reels Instagram'
+              };
+              await sock.sendMessage(
+                remoteJid,
+                {
+                  text: `⏳ Sedang mengunduh *${labelMap[dlCmd.type]}*... Mohon tunggu sebentar ya ${senderName}!`
+                },
+                { quoted: msg }
+              );
+
+              if (dlCmd.type === 'ytmp3') {
+                const ytRes = await downloadYouTubeMp3(dlCmd.url);
+                await sock.sendMessage(
+                  remoteJid,
+                  {
+                    audio: ytRes.buffer,
+                    mimetype: ytRes.mimeType,
+                    fileName: ytRes.fileName,
+                    ptt: false
+                  },
+                  { quoted: msg }
+                );
+                addActivityLog('reply', `🎵 .ytmp3 dikirim ke ${senderName} (${groupName})`, ytRes.title);
+              } else if (dlCmd.type === 'tt') {
+                const ttRes = await downloadTikTokVideo(dlCmd.url);
+                const ttCaption =
+                  `📱 *TikTok Tanpa Watermark*\n` +
+                  (ttRes.author ? `👤 @${ttRes.author}\n` : '') +
+                  (ttRes.title ? `📝 ${ttRes.title}` : '');
+                await sock.sendMessage(
+                  remoteJid,
+                  {
+                    video: ttRes.buffer,
+                    mimetype: ttRes.mimeType,
+                    caption: ttCaption
+                  },
+                  { quoted: msg }
+                );
+                addActivityLog('reply', `📱 .tt dikirim ke ${senderName} (${groupName})`, ttRes.title);
+              } else if (dlCmd.type === 'ig') {
+                const igRes = await downloadInstagramMedia(dlCmd.url);
+                const igCaption = `📸 *Instagram Downloader*\n📝 ${igRes.title}`;
+                if (igRes.mediaType === 'image') {
+                  await sock.sendMessage(
+                    remoteJid,
+                    { image: igRes.buffer, mimetype: igRes.mimeType, caption: igCaption },
+                    { quoted: msg }
+                  );
+                } else {
+                  await sock.sendMessage(
+                    remoteJid,
+                    { video: igRes.buffer, mimetype: igRes.mimeType, caption: igCaption },
+                    { quoted: msg }
+                  );
+                }
+                addActivityLog('reply', `📸 .ig dikirim ke ${senderName} (${groupName})`, igRes.title);
+              }
+              emitStatusUpdate();
+              continue;
+            } catch (dlErr) {
+              console.error(`[WABot] Gagal .${dlCmd.type}:`, dlErr.message);
+              await sock.sendMessage(
+                remoteJid,
+                { text: `⚠️ Maaf ${senderName}, gagal mengunduh ${dlCmd.type.toUpperCase()}: ${dlErr.message}` },
+                { quoted: msg }
+              );
+              addActivityLog('error', `Gagal Download .${dlCmd.type}`, dlErr.message);
               continue;
             }
           }
