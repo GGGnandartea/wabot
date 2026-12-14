@@ -868,9 +868,25 @@ export async function startWhatsAppBot() {
             continue;
           }
 
+          const checkPrivateChatTrigger = (rawMsg) => {
+            const trimmed = String(rawMsg || '').trim();
+            if (!trimmed) return { triggered: false, cleanQuestion: '' };
+            if (/^\.[a-zA-Z]/.test(trimmed)) {
+              return { triggered: true, cleanQuestion: trimmed, triggerType: 'private-dot' };
+            }
+            if (/^ai(?:$|[\s:,\n])/i.test(trimmed)) {
+              return {
+                triggered: true,
+                cleanQuestion: trimmed.replace(/^ai[\s:,\n]*/i, '').trim(),
+                triggerType: 'private-ai'
+              };
+            }
+            return { triggered: false, cleanQuestion: '' };
+          };
+
           const triggerCheck = isGroup
             ? checkBotTrigger(text, contextInfo)
-            : { triggered: true, cleanQuestion: text, triggerType: 'private' };
+            : checkPrivateChatTrigger(text);
 
           if (!triggerCheck.triggered) continue;
 
