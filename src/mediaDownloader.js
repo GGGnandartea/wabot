@@ -226,14 +226,20 @@ export function parsePlayMusicCommand(rawText = '', cleanedQuestion = '', quoted
   const raw = String(rawText || '').trim();
   const q = String(cleanedQuestion || raw).trim();
 
-  // Direct dot commands: .play, .playvn, .playmp3, .lagu, .musik, .song
   const directMatch =
-    raw.match(/^[.!/](playvn|playmp3|play|lagu|musik|song)\b([\s\S]*)$/i) ||
-    q.match(/^[.!/](playvn|playmp3|play|lagu|musik|song)\b([\s\S]*)$/i);
+    raw.match(/^[.!/](playvn|playmp3|playcard|play|lagu|musik|song)\b([\s\S]*)$/i) ||
+    q.match(/^[.!/](playvn|playmp3|playcard|play|lagu|musik|song)\b([\s\S]*)$/i);
   if (directMatch) {
     const cmd = directMatch[1].toLowerCase();
     const arg = String(directMatch[2] || '').trim() || String(quotedText || '').trim();
-    const mode = cmd === 'playvn' ? 'vn' : cmd === 'playmp3' ? 'mp3' : 'card';
+    const mode =
+      cmd === 'playvn'
+        ? 'vn'
+        : cmd === 'playmp3'
+        ? 'mp3'
+        : cmd === 'playcard'
+        ? 'card'
+        : 'web';
     return {
       isPlay: true,
       mode,
@@ -255,7 +261,7 @@ export function parsePlayMusicCommand(rawText = '', cleanedQuestion = '', quoted
       .replace(/\b(?:dong|ya|yah|please|pls|plis)\b$/i, '')
       .trim();
     if (songQuery) {
-      const mode = wantsVn ? 'vn' : wantsMp3 ? 'mp3' : 'card';
+      const mode = wantsVn ? 'vn' : wantsMp3 ? 'mp3' : 'web';
       return {
         isPlay: true,
         mode,
@@ -265,7 +271,129 @@ export function parsePlayMusicCommand(rawText = '', cleanedQuestion = '', quoted
     }
   }
 
-  return { isPlay: false, mode: 'card', asVoiceNote: false, query: '' };
+  return { isPlay: false, mode: 'web', asVoiceNote: false, query: '' };
+}
+
+const trackInfoCache = new Map();
+const streamUrlCache = new Map();
+
+/**
+ * Fast YouTube search / metadata lookup (no audio download, ~2-3s)
+ */
+export async function searchYouTubeTrackInfo(queryOrId) {
+  const clean = String(queryOrId || '').trim();
+  if (!clean) {
+    throw new Error('Judul lagu atau ID video tidak boleh kosong.');
+  }
+
+  const cacheKey = clean.toLowerCase();
+  const cached = trackInfoCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < 30 * 60 * 1000) {
+    return cached.data;
+  }
+
+  const isVideoId = /^[a-zA-Z0-9_-]{11}$/.test(clean);
+  const isDirectYtUrl = /^https?:\/\/(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be)\//i.test(clean);
+  const searchTarget = isVideoId
+    ? `https://youtu.be/${clean}`
+    : isDirectYtUrl
+    ? clean
+    : `ytsearch1:${clean}`;
+
+  let metaOut = '';
+  try {
+    const { stdout } = await execFileAsync(
+      'yt-dlp',
+      [
+        '--no-playlist',
+        '--print',
+        '%(id)s|||%(title)s|||%(channel)s|||%(duration_string)s|||%(webpage_url)s|||%(thumbnail)s|||%(duration)s',
+        '--no-warnings',
+        searchTarget
+      ],
+      { timeout: 25000 }
+    );
+    metaOut = String(stdout || '').trim().split('\n')[0] || '';
+  } catch (err) {
+    throw new Error(`Gagal mencari lagu di YouTube: ${err.message}`);
+  }
+
+  if (!metaOut || !metaOut.includes('|||')) {
+    throw new Error(`Lagu "${clean}" tidak ditemukan di YouTube.`);
+  }
+
+  const [videoId, rawTitle, rawChannel, rawDurStr, rawUrl, rawThumb, rawDurSec] = metaOut.split('|||');
+  const id = (videoId || '').trim();
+  if (!id) {
+    throw new Error(`Lagu "${clean}" tidak ditemukan di YouTube.`);
+  }
+
+  const data = {
+    videoId: id,
+    title: (rawTitle || clean).trim().slice(0, 110),
+    channel: (rawChannel || 'YouTube').trim().slice(0, 60),
+    durationString: (rawDurStr || '0:00').trim(),
+    durationSec: Number(rawDurSec) || 0,
+    videoUrl: (rawUrl || `https://youtu.be/${id}`).trim(),
+    thumbnailUrl: (rawThumb || `https://i.ytimg.com/vi/${id}/hqdefault.jpg`).trim()
+  };
+
+  trackInfoCache.set(cacheKey, { ts: Date.now(), data });
+  trackInfoCache.set(id.toLowerCase(), { ts: Date.now(), data });
+  return data;
+}
+
+/**
+ * Resolves direct playable audio stream URL from YouTube (cached 20 mins)
+ */
+export async function resolveYouTubeAudioStreamUrl(videoId) {
+  const id = String(videoId || '').trim();
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(id)) {
+    throw new Error('ID video YouTube tidak valid.');
+  }
+
+  const cached = streamUrlCache.get(id);
+  if (cached && Date.now() - cached.ts < 20 * 60 * 1000) {
+    return cached.data;
+  }
+
+  const { stdout } = await execFileAsync(
+    'yt-dlp',
+    [
+      '--no-playlist',
+      '-f',
+      'bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio',
+      '--print',
+      '%(ext)s|||%(url)s',
+      '--no-warnings',
+      `https://youtu.be/${id}`
+    ],
+    { timeout: 25000 }
+  );
+
+  const line = String(stdout || '').trim().split('\n')[0] || '';
+  const sepIdx = line.indexOf('|||');
+  if (sepIdx === -1) {
+    throw new Error('Gagal mendapatkan URL stream audio dari YouTube.');
+  }
+  const ext = line.slice(0, sepIdx).trim().toLowerCase();
+  const streamUrl = line.slice(sepIdx + 3).trim();
+  if (!streamUrl.startsWith('http')) {
+    throw new Error('URL stream audio tidak valid.');
+  }
+
+  const mimeType =
+    ext === 'm4a' || ext === 'mp4'
+      ? 'audio/mp4'
+      : ext === 'webm'
+      ? 'audio/webm'
+      : ext === 'opus' || ext === 'ogg'
+      ? 'audio/ogg'
+      : 'audio/mpeg';
+
+  const result = { streamUrl, mimeType, ext };
+  streamUrlCache.set(id, { ts: Date.now(), data: result });
+  return result;
 }
 
 /**

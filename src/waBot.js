@@ -51,7 +51,8 @@ import {
   downloadYouTubeMp3,
   parseMediaDownloadCommand,
   parsePlayMusicCommand,
-  searchAndDownloadYouTubeMusic
+  searchAndDownloadYouTubeMusic,
+  searchYouTubeTrackInfo
 } from './mediaDownloader.js';
 import {
   OWNER_ONLY_DENIAL_TEXT,
@@ -569,7 +570,7 @@ function checkBotTrigger(text, contextInfo) {
   // 4. Direct commands: .menu / .play / .brat / .qc / .rangkum / .crypto / .emas / .edit / .ytmp3 / .tt / .ig / .sticker / .ptv / .uptime / .speedtest / .gambar
   const isDirectSpecialCmd =
     /^(?:[.!/])?(?:stik?ker|sticker|stik?ker\s*suara|sticker\s*suara|stik?ker\s*vid(?:eo|io)|sticker\s*vid(?:eo|io))\b/i.test(text.trim()) ||
-    /^[.!/](?:menu|help|play|playvn|playmp3|lagu|musik|song|brat|bratgreen|brathijau|brat2|qc|rangkum|summary|crypto|koin|coin|emas|gold|edit|editfoto|editgambar|ubahfoto|gantifoto|ytmp3|ytmusic|ytaudio|tt|tiktok|ttdl|ig|igdl|instagram|reels|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
+    /^[.!/](?:menu|help|play|playvn|playmp3|playcard|lagu|musik|song|brat|bratgreen|brathijau|brat2|qc|rangkum|summary|crypto|koin|coin|emas|gold|edit|editfoto|editgambar|ubahfoto|gantifoto|ytmp3|ytmusic|ytaudio|tt|tiktok|ttdl|ig|igdl|instagram|reels|ptv|uptime|speedtest|suara|vn|voicenote|audio|sound|menuowner|ownermenu|cek|gambar|img|image|imagine|draw|lukis)\b/i.test(text.trim());
 
   const triggered = isMentioned || isQuotingBot || Boolean(matchedPrefix) || isDirectSpecialCmd;
   if (!triggered) {
@@ -918,8 +919,8 @@ export async function startWhatsAppBot() {
               `   • Kirim/reply foto + \`ai jelaskan/baca foto ini\` (AI Vision 👁️)\n` +
               `   • \`.rangkum\` — Rangkum otomatis obrolan terbaru di grup\n\n` +
               `📥 *2. Musik & Downloader Media Sosial*\n` +
-              `   • \`.play <judul lagu>\` atau \`ai putar lagu <judul>\` — Kartu Music Player (Playing Inside WA) 🎵\n` +
-              `   • \`.playmp3 <judul>\` / \`.playvn <judul>\` — Kirim lagu sebagai MP3 / Voice Note\n` +
+              `   • \`.play <judul lagu>\` atau \`ai putar lagu <judul>\` — Buka Web Music Player di dalam WA 🎵\n` +
+              `   • \`.playmp3 <judul>\` / \`.playvn <judul>\` — Download lagu jadi MP3 / Voice Note\n` +
               `   • \`.tt <link TikTok>\` — Download video TikTok tanpa watermark\n` +
               `   • \`.ig <link IG/Reels>\` — Download video/Reels Instagram\n` +
               `   • \`.ytmp3 <link YouTube>\` — Download lagu/audio MP3 YouTube\n\n` +
@@ -1117,6 +1118,122 @@ export async function startWhatsAppBot() {
             }
 
             try {
+              if (playCmd.mode === 'web') {
+                const track = await searchYouTubeTrackInfo(playCmd.query);
+                const baseUrl = String(
+                  config.playerBaseUrl || process.env.PLAYER_BASE_URL || 'https://play.nandar.my.id'
+                ).replace(/\/+$/, '');
+                const playerUrl = `${baseUrl}/v/${track.videoId}`;
+
+                let headerImageMedia = null;
+                try {
+                  if (track.thumbnailUrl) {
+                    const thumbRes = await fetch(track.thumbnailUrl, { signal: AbortSignal.timeout(8000) });
+                    if (thumbRes.ok) {
+                      const thumbBuf = Buffer.from(await thumbRes.arrayBuffer());
+                      headerImageMedia = await prepareWAMessageMedia(
+                        { image: thumbBuf },
+                        { upload: sock.waUploadToServer }
+                      );
+                    }
+                  }
+                } catch {}
+
+                const bodyText =
+                  `🎵 *${track.title}*\n` +
+                  `👤 ${track.channel}\n` +
+                  `⏱️ Durasi: ${track.durationString}\n\n` +
+                  `Klik tombol di bawah untuk langsung memutar di dalam WhatsApp tanpa download!\n` +
+                  `🔗 ${playerUrl}`;
+
+                try {
+                  const interactiveMessage = proto.Message.InteractiveMessage.create({
+                    header: proto.Message.InteractiveMessage.Header.create({
+                      title: 'NOW PLAYING',
+                      subtitle: track.channel,
+                      hasMediaAttachment: Boolean(headerImageMedia?.imageMessage),
+                      ...(headerImageMedia?.imageMessage
+                        ? { imageMessage: headerImageMedia.imageMessage }
+                        : {})
+                    }),
+                    body: proto.Message.InteractiveMessage.Body.create({
+                      text: bodyText
+                    }),
+                    footer: proto.Message.InteractiveMessage.Footer.create({
+                      text: 'PLAYING INSIDE WHATSAPP'
+                    }),
+                    nativeFlowMessage: proto.Message.InteractiveMessage.NativeFlowMessage.create({
+                      buttons: [
+                        {
+                          name: 'open_webview',
+                          buttonParamsJson: JSON.stringify({
+                            title: '▶️ Play Inside WhatsApp',
+                            link: {
+                              in_app_webview: true,
+                              url: playerUrl,
+                              merchant_url: playerUrl
+                            }
+                          })
+                        }
+                      ]
+                    })
+                  });
+
+                  const waMsg = generateWAMessageFromContent(
+                    remoteJid,
+                    {
+                      viewOnceMessage: {
+                        message: {
+                          messageContextInfo: {
+                            deviceListMetadata: {},
+                            deviceListMetadataVersion: 2
+                          },
+                          interactiveMessage
+                        }
+                      }
+                    },
+                    { quoted: msg, userJid: sock.user?.id }
+                  );
+
+                  await sock.relayMessage(remoteJid, waMsg.message, {
+                    messageId: waMsg.key.id,
+                    additionalNodes: [
+                      {
+                        tag: 'biz',
+                        attrs: {},
+                        content: [
+                          {
+                            tag: 'interactive',
+                            attrs: { type: 'native_flow', v: '1' },
+                            content: [
+                              {
+                                tag: 'native_flow',
+                                attrs: { name: 'open_webview' }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  });
+                } catch (interactiveErr) {
+                  console.warn('[WABot] Fallback .play web link:', interactiveErr.message);
+                  await sock.sendMessage(
+                    remoteJid,
+                    { text: bodyText },
+                    { quoted: msg }
+                  );
+                }
+
+                addActivityLog(
+                  'reply',
+                  `🎵 .play (WebView) dikirim ke ${senderName} (${groupName})`,
+                  `${track.title} -> ${playerUrl}`
+                );
+                emitStatusUpdate();
+                continue;
+              }
+
               await sock.sendMessage(
                 remoteJid,
                 {

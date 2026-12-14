@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1811" />
+  <title>Playing Inside WhatsApp — NANBOT Music</title>
+  <style>
+    :root {
+      --bg-top: #173827;
+      --bg-mid: #0e2218;
+      --bg-bot: #07100b;
+      --accent: #22c55e;
+      --accent-bright: #4ade80;
+      --text-main: #ffffff;
+      --text-muted: #9ca3af;
+      --target-size: 44px;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      min-block-size: 100dvh;
+      background: linear-gradient(180deg, var(--bg-top) 0%, var(--bg-mid) 52%, var(--bg-bot) 100%);
+      color: var(--text-main);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      overflow-wrap: break-word;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding:
+        max(1rem, env(safe-area-inset-top, 0px))
+        max(1rem, env(safe-area-inset-right, 0px))
+        max(1rem, env(safe-area-inset-bottom, 0px))
+        max(1rem, env(safe-area-inset-left, 0px));
+    }
+
+    .player-card {
+      width: min(100%, 410px);
+      background: linear-gradient(180deg, rgba(25, 62, 43, 0.92) 0%, rgba(13, 33, 23, 0.96) 55%, rgba(8, 19, 13, 0.98) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      border-radius: 28px;
+      padding: 20px 20px 22px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .cover-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: 18px;
+      overflow: hidden;
+      background: #102a1d;
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.4);
+    }
+
+    .cover-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .cover-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.72) 100%);
+      pointer-events: none;
+    }
+
+    .eq-bars {
+      position: absolute;
+      left: 14px;
+      bottom: 14px;
+      display: flex;
+      align-items: flex-end;
+      gap: 5px;
+      height: 30px;
+      padding: 4px 6px;
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.35);
+      pointer-events: none;
+    }
+
+    .eq-bar {
+      width: 6px;
+      height: 22px;
+      border-radius: 999px;
+      background: var(--accent);
+      transform-origin: bottom center;
+      transform: scaleY(0.35);
+      transition: transform 0.2s ease;
+    }
+
+    .eq-bar:nth-child(2) { transform: scaleY(0.8); }
+    .eq-bar:nth-child(3) { transform: scaleY(0.55); }
+    .eq-bar:nth-child(4) { transform: scaleY(0.95); background: var(--accent-bright); }
+    .eq-bar:nth-child(5) { transform: scaleY(0.45); }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .player-card.is-playing .eq-bar {
+        animation: eqBounce 0.9s ease-in-out infinite alternate;
+      }
+      .player-card.is-playing .eq-bar:nth-child(1) { animation-duration: 0.72s; }
+      .player-card.is-playing .eq-bar:nth-child(2) { animation-duration: 0.58s; animation-delay: 0.1s; }
+      .player-card.is-playing .eq-bar:nth-child(3) { animation-duration: 0.84s; animation-delay: 0.2s; }
+      .player-card.is-playing .eq-bar:nth-child(4) { animation-duration: 0.64s; animation-delay: 0.05s; }
+      .player-card.is-playing .eq-bar:nth-child(5) { animation-duration: 0.76s; animation-delay: 0.15s; }
+    }
+
+    @keyframes eqBounce {
+      0% { transform: scaleY(0.24); }
+      100% { transform: scaleY(1); }
+    }
+
+    .now-playing-pill {
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.62);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      color: #f3f4f6;
+      text-transform: uppercase;
+      backdrop-filter: blur(6px);
+    }
+
+    .meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .meta-text {
+      min-inline-size: 0;
+      flex: 1;
+    }
+
+    .track-title {
+      margin: 0;
+      font-size: 1.15rem;
+      font-weight: 800;
+      line-height: 1.28;
+      text-wrap: balance;
+      color: #ffffff;
+    }
+
+    .track-artist {
+      margin: 4px 0 0;
+      font-size: 0.88rem;
+      color: var(--text-muted);
+      font-weight: 500;
+    }
+
+    .icon-btn {
+      min-inline-size: var(--target-size);
+      min-block-size: var(--target-size);
+      border: none;
+      background: transparent;
+      color: #d1d5db;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+    }
+
+    .icon-btn:active {
+      transform: scale(0.92);
+    }
+
+    .icon-btn.is-active {
+      color: var(--accent);
+    }
+
+    .progress-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .seek-slider {
+      width: 100%;
+      height: 24px;
+      margin: 0;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    .seek-slider::-webkit-slider-runnable-track {
+      height: 5px;
+      border-radius: 999px;
+      background: linear-gradient(
+        to right,
+        #ffffff 0%,
+        #ffffff var(--progress, 0%),
+        rgba(255, 255, 255, 0.22) var(--progress, 0%),
+        rgba(255, 255, 255, 0.22) 100%
+      );
+    }
+
+    .seek-slider::-webkit-slider-thumb {
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #ffffff;
+      margin-top: -4.5px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    }
+
+    .seek-slider::-moz-range-track {
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.22);
+    }
+
+    .seek-slider::-moz-range-progress {
+      height: 5px;
+      border-radius: 999px;
+      background: #ffffff;
+    }
+
+    .seek-slider::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border: none;
+      border-radius: 50%;
+      background: #ffffff;
+    }
+
+    .time-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .controls-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 6px;
+    }
+
+    .play-btn {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      border: none;
+      background: #ffffff;
+      color: #0b1811;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.38);
+      transition: transform 0.14s ease, background-color 0.15s ease;
+    }
+
+    .play-btn:active {
+      transform: scale(0.94);
+    }
+
+    .status-note {
+      text-align: center;
+      font-size: 0.78rem;
+      color: #86efac;
+      min-block-size: 1.2em;
+    }
+
+    .footer-brand {
+      text-align: center;
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.2em;
+      color: rgba(255, 255, 255, 0.45);
+      text-transform: uppercase;
+      margin-top: 2px;
+    }
+
+    .search-box {
+      display: flex;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .search-box[hidden] {
+      display: none;
+    }
+
+    .search-input {
+      flex: 1;
+      min-inline-size: 0;
+      min-block-size: var(--target-size);
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(0, 0, 0, 0.35);
+      color: #ffffff;
+      font-size: 0.9rem;
+    }
+
+    .search-submit {
+      min-block-size: var(--target-size);
+      padding: 0 16px;
+      border-radius: 999px;
+      border: none;
+      background: var(--accent);
+      color: #052e16;
+      font-weight: 700;
+      font-size: 0.85rem;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <main class="player-card" id="playerCard">
+    <div class="cover-wrap">
+      <img class="cover-img" id="coverImg" src="" alt="Cover lagu" />
+      <div class="cover-scrim"></div>
+      <div class="eq-bars" aria-hidden="true">
+        <span class="eq-bar"></span>
+        <span class="eq-bar"></span>
+        <span class="eq-bar"></span>
+        <span class="eq-bar"></span>
+        <span class="eq-bar"></span>
+      </div>
+      <div class="now-playing-pill" id="statusPill">NOW PLAYING</div>
+    </div>
+
+    <div class="meta-row">
+      <div class="meta-text">
+        <h1 class="track-title" id="trackTitle">Memuat lagu...</h1>
+        <p class="track-artist" id="trackArtist">NANBOT Music Player</p>
+      </div>
+      <button class="icon-btn" id="likeBtn" type="button" aria-label="Sukai lagu">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="progress-wrap">
+      <input
+        class="seek-slider"
+        id="seekSlider"
+        type="range"
+        min="0"
+        max="100"
+        step="0.1"
+        value="0"
+        aria-label="Posisi lagu"
+      />
+      <div class="time-row">
+        <span id="curTime">0:00</span>
+        <span id="durTime">0:00</span>
+      </div>
+    </div>
+
+    <div class="controls-row">
+      <button class="icon-btn" id="searchToggleBtn" type="button" aria-label="Cari lagu lain">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7"/>
+          <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+        </svg>
+      </button>
+
+      <button class="icon-btn" id="rewBtn" type="button" aria-label="Mundur 10 detik">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <rect x="3" y="5" width="3" height="14" rx="1"/>
+          <polygon points="20,5 8,12 20,19"/>
+        </svg>
+      </button>
+
+      <button class="play-btn" id="playBtn" type="button" aria-label="Putar lagu">
+        <svg id="playIcon" width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <polygon points="6,4 20,12 6,20"/>
+        </svg>
+        <svg id="pauseIcon" width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" hidden>
+          <rect x="6" y="4" width="4.5" height="16" rx="1.5"/>
+          <rect x="13.5" y="4" width="4.5" height="16" rx="1.5"/>
+        </svg>
+      </button>
+
+      <button class="icon-btn" id="fwdBtn" type="button" aria-label="Maju 10 detik">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <polygon points="4,5 16,12 4,19"/>
+          <rect x="18" y="5" width="3" height="14" rx="1"/>
+        </svg>
+      </button>
+
+      <button class="icon-btn" id="loopBtn" type="button" aria-label="Ulangi lagu">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="17 1 21 5 17 9"/>
+          <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
+          <polyline points="7 23 3 19 7 15"/>
+          <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="status-note" id="statusNote">Menyiapkan audio...</div>
+
+    <form class="search-box" id="searchForm" hidden>
+      <input class="search-input" id="searchInput" type="search" placeholder="Cari judul lagu lain..." required />
+      <button class="search-submit" type="submit">Putar</button>
+    </form>
+
+    <div class="footer-brand">PLAYING INSIDE WHATSAPP</div>
+  </main>
+
+  <audio id="audioEl" preload="auto" playsinline></audio>
+
+  <script>
+    const playerCard = document.getElementById('playerCard');
+    const coverImg = document.getElementById('coverImg');
+    const trackTitle = document.getElementById('trackTitle');
+    const trackArtist = document.getElementById('trackArtist');
+    const statusPill = document.getElementById('statusPill');
+    const statusNote = document.getElementById('statusNote');
+    const seekSlider = document.getElementById('seekSlider');
+    const curTimeEl = document.getElementById('curTime');
+    const durTimeEl = document.getElementById('durTime');
+    const playBtn = document.getElementById('playBtn');
+    const playIcon = document.getElementById('playIcon');
+    const pauseIcon = document.getElementById('pauseIcon');
+    const rewBtn = document.getElementById('rewBtn');
+    const fwdBtn = document.getElementById('fwdBtn');
+    const loopBtn = document.getElementById('loopBtn');
+    const likeBtn = document.getElementById('likeBtn');
+    const searchToggleBtn = document.getElementById('searchToggleBtn');
+    const searchForm = document.getElementById('searchForm');
+    const searchInput = document.getElementById('searchInput');
+    const audioEl = document.getElementById('audioEl');
+
+    let isSeeking = false;
+    let fallbackDuration = 0;
+
+    function fmtTime(sec) {
+      if (!Number.isFinite(sec) || sec < 0) return '0:00';
+      const s = Math.floor(sec);
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${String(r).padStart(2, '0')}`;
+    }
+
+    function setPlayingUI(playing) {
+      playerCard.classList.toggle('is-playing', playing);
+      playIcon.hidden = playing;
+      pauseIcon.hidden = !playing;
+      playBtn.setAttribute('aria-label', playing ? 'Jeda lagu' : 'Putar lagu');
+      statusPill.textContent = playing ? 'NOW PLAYING' : 'PAUSED';
+    }
+
+    function updateProgressBar() {
+      const dur = Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : fallbackDuration;
+      const cur = audioEl.currentTime || 0;
+      curTimeEl.textContent = fmtTime(cur);
+      if (dur > 0) {
+        durTimeEl.textContent = fmtTime(dur);
+        const pct = Math.min(100, Math.max(0, (cur / dur) * 100));
+        if (!isSeeking) {
+          seekSlider.value = pct;
+        }
+        seekSlider.style.setProperty('--progress', `${pct}%`);
+      }
+    }
+
+    async function loadTrack(params) {
+      statusNote.textContent = 'Mencari & menyiapkan stream audio...';
+      setPlayingUI(false);
+      try {
+        const qs = new URLSearchParams(params).toString();
+        const res = await fetch(`/api/player/info?${qs}`);
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || 'Lagu tidak ditemukan.');
+        }
+
+        document.title = `${data.title} — Playing Inside WhatsApp`;
+        trackTitle.textContent = data.title;
+        trackArtist.textContent = data.channel || 'YouTube Music';
+        coverImg.src = data.thumbnailUrl;
+        fallbackDuration = Number(data.durationSec) || 0;
+        durTimeEl.textContent = data.durationString || fmtTime(fallbackDuration);
+
+        if ('mediaSession' in navigator) {
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: data.title,
+            artist: data.channel || 'NANBOT Music',
+            artwork: [{ src: data.thumbnailUrl, sizes: '480x360', type: 'image/jpeg' }]
+          });
+        }
+
+        audioEl.src = data.streamUrl;
+        audioEl.load();
+
+        try {
+          await audioEl.play();
+          statusNote.textContent = '';
+        } catch {
+          statusNote.textContent = 'Ketuk tombol ▶️ untuk mulai memutar lagu';
+        }
+      } catch (err) {
+        trackTitle.textContent = 'Gagal memuat lagu';
+        trackArtist.textContent = err.message;
+        statusNote.textContent = 'Coba cari judul lagu lain lewat ikon 🔍';
+        searchForm.hidden = false;
+      }
+    }
+
+    playBtn.addEventListener('click', async () => {
+      if (!audioEl.src) return;
+      if (audioEl.paused) {
+        try {
+          await audioEl.play();
+          statusNote.textContent = '';
+        } catch {
+          statusNote.textContent = 'Gagal memutar audio, ketuk lagi ya.';
+        }
+      } else {
+        audioEl.pause();
+      }
+    });
+
+    rewBtn.addEventListener('click', () => {
+      if (!audioEl.src) return;
+      audioEl.currentTime = Math.max(0, (audioEl.currentTime || 0) - 10);
+      updateProgressBar();
+    });
+
+    fwdBtn.addEventListener('click', () => {
+      if (!audioEl.src) return;
+      const dur = Number.isFinite(audioEl.duration) ? audioEl.duration : fallbackDuration;
+      audioEl.currentTime = dur > 0 ? Math.min(dur, (audioEl.currentTime || 0) + 10) : (audioEl.currentTime || 0) + 10;
+      updateProgressBar();
+    });
+
+    loopBtn.addEventListener('click', () => {
+      audioEl.loop = !audioEl.loop;
+      loopBtn.classList.toggle('is-active', audioEl.loop);
+    });
+
+    likeBtn.addEventListener('click', () => {
+      likeBtn.classList.toggle('is-active');
+    });
+
+    searchToggleBtn.addEventListener('click', () => {
+      searchForm.hidden = !searchForm.hidden;
+      if (!searchForm.hidden) searchInput.focus();
+    });
+
+    searchForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const q = searchInput.value.trim();
+      if (!q) return;
+      searchForm.hidden = true;
+      loadTrack({ q });
+    });
+
+    seekSlider.addEventListener('input', () => {
+      isSeeking = true;
+      const pct = Number(seekSlider.value) || 0;
+      seekSlider.style.setProperty('--progress', `${pct}%`);
+      const dur = Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : fallbackDuration;
+      if (dur > 0) {
+        curTimeEl.textContent = fmtTime((pct / 100) * dur);
+      }
+    });
+
+    seekSlider.addEventListener('change', () => {
+      const pct = Number(seekSlider.value) || 0;
+      const dur = Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : fallbackDuration;
+      if (dur > 0) {
+        audioEl.currentTime = (pct / 100) * dur;
+      }
+      isSeeking = false;
+    });
+
+    audioEl.addEventListener('play', () => {
+      setPlayingUI(true);
+      statusNote.textContent = '';
+    });
+    audioEl.addEventListener('pause', () => setPlayingUI(false));
+    audioEl.addEventListener('ended', () => setPlayingUI(false));
+    audioEl.addEventListener('timeupdate', updateProgressBar);
+    audioEl.addEventListener('loadedmetadata', updateProgressBar);
+    audioEl.addEventListener('waiting', () => {
+      statusNote.textContent = 'Buffering audio...';
+    });
+    audioEl.addEventListener('playing', () => {
+      statusNote.textContent = '';
+    });
+
+    // Boot from URL path (/v/<videoId>) or query (?v=<videoId> or ?q=<query>)
+    const urlParams = new URLSearchParams(window.location.search);
+    const pathMatch = window.location.pathname.match(/^\/(?:v|player)\/([a-zA-Z0-9_-]{11})$/);
+    const initialV = urlParams.get('v') || (pathMatch ? pathMatch[1] : '');
+    const initialQ = urlParams.get('q') || '';
+
+    if (initialV) {
+      loadTrack({ v: initialV });
+    } else if (initialQ) {
+      loadTrack({ q: initialQ });
+    } else {
+      trackTitle.textContent = 'NANBOT Music Player';
+      trackArtist.textContent = 'Cari lagu favoritmu di bawah ini';
+      statusPill.textContent = 'READY';
+      statusNote.textContent = 'Ketik judul lagu untuk mulai memutar';
+      searchForm.hidden = false;
+    }
+  </script>
+</body>
+</html>

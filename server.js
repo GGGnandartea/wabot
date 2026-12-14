@@ -1,7 +1,12 @@
 import express from 'express';
 import path from 'path';
+import { Readable } from 'stream';
 import { fileURLToPath } from 'url';
 import { getConfig, saveConfig, BACKUP_AI_PRESETS } from './src/config.js';
+import {
+  searchYouTubeTrackInfo,
+  resolveYouTubeAudioStreamUrl
+} from './src/mediaDownloader.js';
 import {
   getGroupsSummary,
   searchMessagesInGroup,
@@ -50,6 +55,93 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 app.use(express.json({ limit: '5mb' }));
+
+// Serve Spotify-style Web Music Player when accessed via play.nandar.my.id or /player or /v/:videoId
+const PLAYER_HTML_PATH = path.join(__dirname, 'public', 'player.html');
+app.get('/', (req, res, next) => {
+  const host = String(req.headers.host || '').toLowerCase();
+  if (host.startsWith('play.')) {
+    return res.sendFile(PLAYER_HTML_PATH);
+  }
+  return next();
+});
+app.get(['/player', '/player/:videoId', '/v/:videoId'], (req, res) => {
+  res.sendFile(PLAYER_HTML_PATH);
+});
+
+app.get('/api/player/info', async (req, res) => {
+  try {
+    const queryOrId = String(req.query.v || req.query.q || '').trim();
+    if (!queryOrId) {
+      return res.status(400).json({ ok: false, error: 'Parameter v atau q wajib diisi.' });
+    }
+    const info = await searchYouTubeTrackInfo(queryOrId);
+    res.json({
+      ok: true,
+      ...info,
+      streamUrl: `/api/player/stream/${encodeURIComponent(info.videoId)}`
+    });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.get('/api/player/stream/:videoId', async (req, res) => {
+  try {
+    const { videoId } = req.params;
+    const { streamUrl, mimeType } = await resolveYouTubeAudioStreamUrl(videoId);
+
+    const upstreamHeaders = {
+      'User-Agent':
+        'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36'
+    };
+    if (req.headers.range) {
+      upstreamHeaders.Range = req.headers.range;
+    }
+
+    const upstream = await fetch(streamUrl, {
+      headers: upstreamHeaders,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(30000)
+    });
+
+    if (!upstream.ok && upstream.status !== 206) {
+      return res.status(502).json({ ok: false, error: `Upstream audio status ${upstream.status}` });
+    }
+
+    res.status(upstream.status);
+    res.setHeader('Content-Type', upstream.headers.get('content-type') || mimeType || 'audio/mp4');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    const contentLength = upstream.headers.get('content-length');
+    if (contentLength) res.setHeader('Content-Length', contentLength);
+    const contentRange = upstream.headers.get('content-range');
+    if (contentRange) res.setHeader('Content-Range', contentRange);
+
+    if (upstream.body) {
+      const nodeStream = Readable.fromWeb(upstream.body);
+      nodeStream.on('error', () => {
+        if (!res.headersSent) res.status(502).end();
+        else res.end();
+      });
+      req.on('close', () => {
+        try {
+          nodeStream.destroy();
+        } catch {}
+      });
+      nodeStream.pipe(res);
+    } else {
+      res.end();
+    }
+  } catch (err) {
+    if (!res.headersSent) {
+      res.status(500).json({ ok: false, error: err.message });
+    } else {
+      res.end();
+    }
+  }
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/saved-docs', express.static(SAVED_DOCS_DIR));
 
